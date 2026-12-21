@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>newtab</title>
+<link rel="preload" href="../fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/JetBrainsMono-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/JetBrainsMono-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="newtab.css">
+<script type="module" src="newtab.js"></script>
+</head>
+<body class="state-urlbar">
+<div class="page">
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand"><span class="brand-dot" aria-hidden="true">&#9679;</span> newtab</span>
+      <span class="pill" id="mode-pill" role="status" aria-live="polite">URL BAR &middot; esc</span>
+    </div>
+    <div class="topbar-right">
+      <span class="date" id="date"></span>
+      <time class="clock" id="clock"></time>
+    </div>
+  </header>
+
+  <main class="center">
+    <section class="prompt-block" aria-label="Command bar">
+      <div class="prompt" id="prompt-shell">
+        <span class="chev" aria-hidden="true">&gt;</span>
+        <input class="prompt-input" id="prompt" type="text" role="combobox" aria-expanded="false" aria-controls="palette-rows" aria-autocomplete="list" aria-label="Search tabs, bookmarks and history, or type a command" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="press esc, then / to search">
+        <kbd class="keycap" id="prompt-keycap" aria-hidden="true">/</kbd>
+      </div>
+      <nav class="hints" id="hints" aria-label="Commands">
+        <button type="button" class="hint" data-fill="/tabs ">/tabs</button>
+        <button type="button" class="hint" data-fill="/hist ">/hist</button>
+        <button type="button" class="hint" data-fill="/bm ">/bm</button>
+        <button type="button" class="hint" data-fill="/read">/read</button>
+        <button type="button" class="hint" data-fill="/sweep">/sweep</button>
+        <button type="button" class="hint" data-fill="/dupe">/dupe</button>
+        <button type="button" class="hint" data-fill="/news">/news</button>
+      </nav>
+      <div class="palette" id="palette" hidden>
+        <ul class="palette-rows" id="palette-rows" role="listbox" aria-label="Results"></ul>
+        <p class="palette-foot" id="palette-foot"></p>
+      </div>
+    </section>
+
+    <section class="continue" aria-labelledby="continue-label">
+      <h2 class="label" id="continue-label">continue &middot; recently closed</h2>
+      <div class="continue-body" id="continue-body"></div>
+    </section>
+
+    <section class="links" aria-label="Quick links">
+      <div class="links-row" id="links"></div>
+    </section>
+  </main>
+
+  <section class="drawer" id="drawer" aria-label="Read later" hidden></section>
+
+  <footer class="footbar">
+    <div class="foot-left" id="foot-left"></div>
+    <div class="foot-mid" id="foot-mid"></div>
+    <div class="foot-right" id="foot-right"></div>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog class="overlay" id="config-dialog" aria-labelledby="config-title">
+  <div class="overlay-head">
+    <h2 class="overlay-title" id="config-title">config</h2>
+    <span class="overlay-esc">esc to close</span>
+  </div>
+  <div class="overlay-body" id="config-body"></div>
+</dialog>
+
+<dialog class="overlay" id="keys-dialog" aria-labelledby="keys-title">
+  <div class="overlay-head">
+    <h2 class="overlay-title" id="keys-title">keys</h2>
+    <span class="overlay-esc">esc to close</span>
+  </div>
+  <div class="overlay-body" id="keys-body"></div>
+</dialog>
+</body>
+</html>
