@@ -1,4 +1,5 @@
 import { initUI, applyTheme, initToday } from '../src/ui.js';
+import { initConfig } from '../src/config.js';
 import { initFocus } from '../src/focus.js';
 import { initKeys } from '../src/keys.js';
 import { initPalette } from '../src/palette.js';
@@ -17,6 +18,7 @@ if (cache && cache.theme) applyTheme(cache.theme);
 
 if (readHintDismissed()) setState({ firstRunHint: false });
 
+initConfig();
 initUI();
 initFocus();
 initKeys();

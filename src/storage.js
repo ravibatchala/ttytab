@@ -21,6 +21,15 @@ export function writeCache(patch) {
   }
 }
 
+export function clearCache() {
+  try {
+    localStorage.removeItem(CACHE_KEY);
+    localStorage.removeItem(HINT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export function readHintDismissed() {
   try {
     return localStorage.getItem(HINT_KEY) === '1';

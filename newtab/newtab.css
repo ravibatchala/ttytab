@@ -995,6 +995,15 @@ body {
   border-color: var(--off);
 }
 
+.cfg-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cfg-container {
+  width: 13ch;
+}
+
 .cfg-inline-error {
   flex-basis: 100%;
   margin: 0;

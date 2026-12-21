@@ -1,0 +1,928 @@
+// Config overlay: schema, persistence, live settings, data export/import and
+// the raw JSON editor. Quick-link, news and container sections plug in here.
+
+import { getState, setState, showToast } from './state.js';
+import { getStored, setStored, writeCache, clearCache } from './storage.js';
+import { registerKey } from './keys.js';
+import { registerCommand, refresh as refreshPalette } from './palette.js';
+import { DEFAULT_LINKS, validateLinkInput, suggestHotkey, setAddLinkHandler } from './links.js';
+import { refreshCounts } from './tabdebt.js';
+import { refreshContinue } from './sessions.js';
+
+export function defaultConfig() {
+  return {
+    version: 1,
+    theme: 'auto',
+    clock12h: false,
+    staleDays: 3,
+    tabScope: 'window',
+    jumpToExisting: true,
+    sweptMax: 20,
+    sweptRetentionDays: 30,
+    links: DEFAULT_LINKS.map((l) => ({ ...l })),
+    news: { enabled: false, feeds: [] },
+    containers: { enabled: false, openInContainer: false }
+  };
+}
+
+const KNOWN_KEYS = ['version', 'theme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'links', 'news', 'containers'];
+const MAX_LINKS = 30;
+const MAX_FEEDS = 20;
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isIntIn(v, min, max) {
+  return Number.isInteger(v) && v >= min && v <= max;
+}
+
+function isHttpUrlString(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    const u = new URL(value);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && Boolean(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function validateFeeds(list, path, errors) {
+  if (!Array.isArray(list)) {
+    errors.push(`${path}: must be an array`);
+    return null;
+  }
+  if (list.length > MAX_FEEDS) {
+    errors.push(`${path}: at most ${MAX_FEEDS} feeds`);
+    return null;
+  }
+  const out = [];
+  list.forEach((feed, i) => {
+    if (!isHttpUrlString(feed)) errors.push(`${path}[${i}]: must be an http(s) url`);
+    else out.push(feed.trim());
+  });
+  return out;
+}
+
+export function validateLinksList(list, errors) {
+  if (!Array.isArray(list)) {
+    errors.push('links: must be an array');
+    return null;
+  }
+  if (list.length > MAX_LINKS) {
+    errors.push(`links: at most ${MAX_LINKS} links`);
+    return null;
+  }
+  const out = [];
+  list.forEach((item, i) => {
+    if (!isPlainObject(item)) {
+      errors.push(`links[${i}]: must be an object`);
+      return;
+    }
+    for (const k of Object.keys(item)) {
+      if (!['id', 'name', 'url', 'hotkey', 'container'].includes(k)) {
+        errors.push(`links[${i}]: unknown field "${k}"`);
+      }
+    }
+    if (item.id !== undefined && (typeof item.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/i.test(item.id))) {
+      errors.push(`links[${i}].id: must be letters, digits and dashes`);
+      return;
+    }
+    if (item.container != null && (typeof item.container !== 'string' || !item.container.trim())) {
+      errors.push(`links[${i}].container: must be a non-empty string or null`);
+      return;
+    }
+    const res = validateLinkInput(item, out, null);
+    if (!res.ok) {
+      for (const [k, msg] of Object.entries(res.errors)) errors.push(`links[${i}].${k}: ${msg}`);
+      return;
+    }
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : res.link.id;
+    if (out.some((l) => l.id === id)) {
+      errors.push(`links[${i}].id: duplicate id "${id}"`);
+      return;
+    }
+    out.push({
+      id,
+      name: res.link.name,
+      url: res.link.url,
+      hotkey: res.link.hotkey,
+      container: res.link.container
+    });
+  });
+  return out;
+}
+
+// Strict validation, used for raw JSON edits and imports.
+export function validateConfig(raw) {
+  const errors = [];
+  if (!isPlainObject(raw)) {
+    return { ok: false, errors: ['config must be a JSON object'], config: null };
+  }
+  for (const k of Object.keys(raw)) {
+    if (!KNOWN_KEYS.includes(k)) errors.push(`unknown field "${k}"`);
+  }
+
+  if (raw.version !== undefined && raw.version !== 1) errors.push('version: must be 1');
+  if (!['auto', 'dark', 'light'].includes(raw.theme)) errors.push('theme: must be auto, dark or light');
+  if (typeof raw.clock12h !== 'boolean') errors.push('clock12h: must be true or false');
+  if (!isIntIn(raw.staleDays, 1, 30)) errors.push('staleDays: must be a whole number from 1 to 30');
+  if (!['window', 'all'].includes(raw.tabScope)) errors.push('tabScope: must be window or all');
+  if (typeof raw.jumpToExisting !== 'boolean') errors.push('jumpToExisting: must be true or false');
+  if (!isIntIn(raw.sweptMax, 1, 100)) errors.push('sweptMax: must be a whole number from 1 to 100');
+  if (!isIntIn(raw.sweptRetentionDays, 1, 365)) errors.push('sweptRetentionDays: must be a whole number from 1 to 365');
+
+  const links = validateLinksList(raw.links, errors);
+
+  let news = null;
+  if (!isPlainObject(raw.news)) {
+    errors.push('news: must be an object');
+  } else {
+    for (const k of Object.keys(raw.news)) {
+      if (!['enabled', 'feeds'].includes(k)) errors.push(`news: unknown field "${k}"`);
+    }
+    if (typeof raw.news.enabled !== 'boolean') errors.push('news.enabled: must be true or false');
+    const feeds = validateFeeds(raw.news.feeds, 'news.feeds', errors);
+    news = { enabled: Boolean(raw.news.enabled), feeds: feeds || [] };
+  }
+
+  let containers = null;
+  if (!isPlainObject(raw.containers)) {
+    errors.push('containers: must be an object');
+  } else {
+    for (const k of Object.keys(raw.containers)) {
+      if (!['enabled', 'openInContainer'].includes(k)) errors.push(`containers: unknown field "${k}"`);
+    }
+    if (typeof raw.containers.enabled !== 'boolean') errors.push('containers.enabled: must be true or false');
+    if (typeof raw.containers.openInContainer !== 'boolean') {
+      errors.push('containers.openInContainer: must be true or false');
+    }
+    containers = {
+      enabled: Boolean(raw.containers.enabled),
+      openInContainer: Boolean(raw.containers.openInContainer)
+    };
+  }
+
+  if (errors.length) return { ok: false, errors, config: null };
+
+  return {
+    ok: true,
+    errors: [],
+    config: {
+      version: 1,
+      theme: raw.theme,
+      clock12h: raw.clock12h,
+      staleDays: raw.staleDays,
+      tabScope: raw.tabScope,
+      jumpToExisting: raw.jumpToExisting,
+      sweptMax: raw.sweptMax,
+      sweptRetentionDays: raw.sweptRetentionDays,
+      links,
+      news,
+      containers
+    }
+  };
+}
+
+// Lenient merge for loading from storage: keep every valid field, default the rest.
+export function coerceConfig(raw) {
+  const base = defaultConfig();
+  if (!isPlainObject(raw)) return base;
+  const full = validateConfig({ ...base, ...raw });
+  if (full.ok) return full.config;
+  const out = { ...base };
+  for (const key of KNOWN_KEYS) {
+    if (!(key in raw)) continue;
+    const res = validateConfig({ ...defaultConfig(), [key]: raw[key] });
+    if (res.ok) out[key] = res.config[key];
+  }
+  return out;
+}
+
+export function applyConfig(config) {
+  setState({ config });
+  writeCache({ theme: config.theme, clock12h: config.clock12h, links: config.links });
+  setStored({ config });
+  refreshCounts();
+  refreshContinue();
+  refreshPalette();
+}
+
+function commit(mutator) {
+  const current = getState().config;
+  if (!current) return false;
+  const next = JSON.parse(JSON.stringify(current));
+  mutator(next);
+  const res = validateConfig(next);
+  if (res.ok) {
+    applyConfig(res.config);
+    return true;
+  }
+  return false;
+}
+
+// --- overlay plumbing -----------------------------------------------------
+
+const extraSections = [];
+let containerChoices = () => [];
+
+export function registerConfigSection(builder) {
+  if (typeof builder === 'function') extraSections.push(builder);
+}
+
+// Container modules can supply known cookie store ids with friendly names.
+export function setContainerChoices(fn) {
+  containerChoices = typeof fn === 'function' ? fn : () => [];
+}
+
+export function rereadConfigDialog() {
+  const dialog = document.getElementById('config-dialog');
+  if (dialog && dialog.open) renderConfig();
+}
+
+// --- overlay rendering ----------------------------------------------------
+
+let rawMode = false;
+let rawText = '';
+let rawErrors = [];
+let importErrors = [];
+let linkDrafts = [];
+let draftSeq = 0;
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function section(title, children) {
+  const sec = make('section', 'cfg-section');
+  sec.append(make('h3', 'cfg-section-title', title));
+  for (const child of children) if (child) sec.append(child);
+  return sec;
+}
+
+function row(labelText, control, hint) {
+  const r = make('div', 'cfg-row');
+  r.append(make('span', 'cfg-label', labelText));
+  control.setAttribute('aria-label', labelText);
+  if (hint) control.title = hint;
+  const field = make('div', 'cfg-field');
+  field.append(control);
+  r.append(field);
+  return r;
+}
+
+function selectControl(options, value, onChange, className = 'cfg-select') {
+  const sel = make('select', className);
+  for (const opt of options) {
+    const o = document.createElement('option');
+    o.value = String(opt.value);
+    o.textContent = opt.label;
+    if (String(opt.value) === String(value)) o.selected = true;
+    sel.append(o);
+  }
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
+}
+
+function numberControl(value, min, max, onChange) {
+  const input = make('input', 'cfg-input cfg-number');
+  input.type = 'number';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = '1';
+  input.value = String(value);
+  input.addEventListener('change', () => {
+    const n = Math.round(Number(input.value));
+    if (!Number.isFinite(n)) {
+      input.value = String(value);
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, n));
+    input.value = String(clamped);
+    onChange(clamped);
+  });
+  return input;
+}
+
+function errorBlock(lines) {
+  const box = make('div', 'cfg-error');
+  box.setAttribute('role', 'alert');
+  for (const line of lines) box.append(make('div', null, line));
+  return box;
+}
+
+// --- quick link editor ----------------------------------------------------
+
+function currentLinks() {
+  return getState().config?.links || [];
+}
+
+function containerField(value, onChange) {
+  const choices = containerChoices() || [];
+  const current = value || '';
+  if (choices.length) {
+    const sel = selectControl(
+      [{ value: '', label: 'default' }, ...choices.map((c) => ({ value: c.id, label: c.name }))],
+      current,
+      (v) => onChange(v || null),
+      'cfg-select cfg-container'
+    );
+    sel.setAttribute('aria-label', 'Container');
+    if (current && !choices.some((c) => c.id === current)) {
+      sel.append(new Option(current, current, true, true));
+    }
+    return sel;
+  }
+  const input = make('input', 'cfg-input cfg-container');
+  input.type = 'text';
+  input.placeholder = 'default';
+  input.value = current;
+  input.setAttribute('aria-label', 'Container');
+  input.title = 'Optional container id (firefox-container-1 and so on), empty for the default container';
+  input.addEventListener('input', () => onChange(input.value.trim() || null));
+  return input;
+}
+
+function errorLine(errors) {
+  const keys = ['name', 'url', 'hotkey'];
+  const parts = [];
+  for (const k of keys) if (errors[k]) parts.push(`${k}: ${errors[k]}`);
+  return parts.join(' \u00b7 ');
+}
+
+function buildLinkRow(entry, index, total, isDraft) {
+  const st = { id: isDraft ? null : entry.id, draftKey: isDraft ? entry.key : null };
+
+  const rowEl = make('div', 'cfg-link-row');
+  if (isDraft) rowEl.dataset.draft = '1';
+  else rowEl.dataset.linkId = st.id;
+  rowEl.setAttribute('role', 'group');
+  rowEl.setAttribute('aria-label', isDraft ? 'New quick link' : `Quick link ${entry.name || st.id}`);
+
+  const nameInput = make('input', 'cfg-input cfg-link-name');
+  nameInput.type = 'text';
+  nameInput.maxLength = 40;
+  nameInput.placeholder = 'name';
+  nameInput.value = entry.name || '';
+  nameInput.setAttribute('aria-label', 'Quick link name');
+
+  const urlInput = make('input', 'cfg-input cfg-link-url');
+  urlInput.type = 'text';
+  urlInput.placeholder = 'https://example.com';
+  urlInput.value = entry.url || '';
+  urlInput.spellcheck = false;
+  urlInput.setAttribute('aria-label', 'Quick link URL');
+
+  const hotkeyInput = make('input', 'cfg-input cfg-hotkey');
+  hotkeyInput.type = 'text';
+  hotkeyInput.maxLength = 1;
+  hotkeyInput.placeholder = 'key';
+  hotkeyInput.value = entry.hotkey || '';
+  hotkeyInput.setAttribute('aria-label', 'Quick link hotkey');
+
+  let hotkeyTouched = !isDraft;
+  let containerValue = entry.container ?? null;
+
+  const draft = isDraft ? linkDrafts.find((d) => d.key === st.draftKey) : null;
+  const containerInput = containerField(entry.container, (value) => {
+    containerValue = value;
+    if (st.draftKey) {
+      if (draft) draft.container = value;
+      applyLink();
+    } else {
+      editLink(st.id, { container: value }, true);
+    }
+  });
+
+  const upBtn = make('button', 'cfg-icon-btn', '\u2191');
+  upBtn.type = 'button';
+  upBtn.setAttribute('aria-label', `Move ${entry.name || 'link'} up`);
+  upBtn.disabled = index <= 0;
+  upBtn.addEventListener('click', () => moveLink(st.id, -1));
+
+  const downBtn = make('button', 'cfg-icon-btn', '\u2193');
+  downBtn.type = 'button';
+  downBtn.setAttribute('aria-label', `Move ${entry.name || 'link'} down`);
+  downBtn.disabled = index >= total - 1;
+  downBtn.addEventListener('click', () => moveLink(st.id, 1));
+
+  const removeBtn = make('button', 'cfg-icon-btn', '\u00d7');
+  removeBtn.type = 'button';
+  removeBtn.setAttribute('aria-label', `Delete ${entry.name || 'quick link'}`);
+  removeBtn.addEventListener('click', () => {
+    if (st.draftKey) dropDraft(st.draftKey);
+    else deleteLink(st.id);
+  });
+
+  const errEl = make('p', 'cfg-inline-error');
+  errEl.setAttribute('role', 'alert');
+
+  function showErrors(errors) {
+    const text = errorLine(errors);
+    errEl.textContent = text;
+    nameInput.classList.toggle('is-bad', Boolean(errors.name));
+    urlInput.classList.toggle('is-bad', Boolean(errors.url));
+    hotkeyInput.classList.toggle('is-bad', Boolean(errors.hotkey));
+  }
+
+  function markAllBad(errors) {
+    const text = errorLine(errors);
+    errEl.textContent = text;
+    if (errors.name) nameInput.classList.add('is-bad');
+    if (errors.url) urlInput.classList.add('is-bad');
+    if (errors.hotkey) hotkeyInput.classList.add('is-bad');
+  }
+
+  function values() {
+    return {
+      name: nameInput.value,
+      url: urlInput.value,
+      hotkey: hotkeyInput.value,
+      container: containerValue
+    };
+  }
+
+  function applyLink() {
+    const links = currentLinks();
+    const vals = values();
+
+    if (st.draftKey) {
+      // Draft rows only become real links once every field is valid.
+      const res = validateLinkInput(vals, links, null);
+      const d = linkDrafts.find((x) => x.key === st.draftKey);
+      if (d) {
+        d.name = vals.name;
+        d.url = vals.url;
+        d.hotkey = vals.hotkey;
+        d.container = vals.container;
+      }
+      if (!res.ok) {
+        showErrors(res.errors);
+        return;
+      }
+      const added = commit((c) => c.links.push(res.link));
+      if (!added) {
+        showErrors({ hotkey: 'that would break the config' });
+        return;
+      }
+      // Promote the draft row: it now edits the stored link by id.
+      linkDrafts = linkDrafts.filter((x) => x.key !== st.draftKey);
+      st.draftKey = null;
+      st.id = res.link.id;
+      delete rowEl.dataset.draft;
+      rowEl.dataset.linkId = st.id;
+      rowEl.setAttribute('aria-label', `Quick link ${res.link.name}`);
+      // Entry mirrors the stored link for later container edits.
+      Object.assign(entry, res.link);
+      showErrors({});
+      return;
+    }
+
+    const res = validateLinkInput(vals, links, st.id);
+    if (!res.ok) {
+      showErrors(res.errors);
+      return;
+    }
+    const { id: _id, ...patch } = res.link;
+    editLink(st.id, patch, true);
+    showErrors({});
+  }
+
+  nameInput.addEventListener('input', () => {
+    if (st.draftKey && !hotkeyTouched) {
+      const suggestion = suggestHotkey(nameInput.value, currentLinks(), null);
+      hotkeyInput.value = suggestion;
+      if (draft) draft.hotkey = suggestion;
+    }
+    applyLink();
+  });
+  urlInput.addEventListener('input', applyLink);
+  hotkeyInput.addEventListener('input', () => {
+    hotkeyTouched = true;
+    hotkeyInput.value = hotkeyInput.value.toLowerCase();
+    applyLink();
+  });
+
+  // Existing rows validate once on load so a stored-bad value is visible.
+  if (!isDraft) {
+    const res = validateLinkInput(values(), currentLinks(), st.id);
+    if (!res.ok) markAllBad(res.errors);
+  }
+
+  rowEl.append(upBtn, downBtn, nameInput, urlInput, hotkeyInput, containerInput, removeBtn, errEl);
+  return rowEl;
+}
+
+// Patch an existing link. When quiet, skip rebuilding the dialog so typing
+// keeps focus.
+function editLink(id, patch, quiet = false) {
+  const ok = commit((c) => {
+    const target = c.links.find((l) => l.id === id);
+    if (target) Object.assign(target, patch);
+  });
+  if (ok && !quiet) renderConfig();
+  return ok;
+}
+
+function moveLink(id, delta) {
+  const links = currentLinks();
+  const from = links.findIndex((l) => l.id === id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= links.length) return;
+  commit((c) => {
+    const [item] = c.links.splice(from, 1);
+    c.links.splice(to, 0, item);
+  });
+  renderConfig();
+  focusRow(id);
+}
+
+function deleteLink(id) {
+  commit((c) => {
+    c.links = c.links.filter((l) => l.id !== id);
+  });
+  renderConfig();
+}
+
+function dropDraft(key) {
+  linkDrafts = linkDrafts.filter((d) => d.key !== key);
+  renderConfig();
+}
+
+function focusRow(id) {
+  const body = document.getElementById('config-body');
+  if (!body) return;
+  const node = body.querySelector(`[data-link-id="${CSS.escape(id)}"] .cfg-link-name`);
+  if (node) node.focus();
+}
+
+function addDraft() {
+  if (currentLinks().length + linkDrafts.length >= MAX_LINKS) {
+    showToast(`at most ${MAX_LINKS} quick links`);
+    return;
+  }
+  const key = `draft-${++draftSeq}`;
+  linkDrafts.push({ key, name: '', url: '', hotkey: '', container: null });
+  renderConfig();
+  const body = document.getElementById('config-body');
+  const input = body && body.querySelector('[data-draft] .cfg-link-name');
+  if (input) {
+    input.focus();
+    input.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function buildLinksSection(cfg) {
+  const links = cfg.links || [];
+  const total = links.length + linkDrafts.length;
+  const children = [];
+
+  const hint = make(
+    'p',
+    'cfg-hint',
+    'single letter a-z or digit 0, 4-9 per link \u00b7 reserved: s l t u , ? / 1 2 3 \u00b7 shift opens without jumping \u00b7 middle-click opens in the background'
+  );
+  children.push(hint);
+
+  links.forEach((link, i) => children.push(buildLinkRow(link, i, total, false)));
+  linkDrafts.forEach((draft, i) => children.push(buildLinkRow(draft, links.length + i, total, true)));
+
+  const actions = make('div', 'cfg-row');
+  actions.append(make('span', 'cfg-label', `${links.length} ${links.length === 1 ? 'link' : 'links'}`));
+  const field = make('div', 'cfg-field');
+  const addBtn = make('button', 'cfg-btn', '+ add link');
+  addBtn.type = 'button';
+  addBtn.disabled = total >= MAX_LINKS;
+  addBtn.addEventListener('click', addDraft);
+  field.append(addBtn);
+  actions.append(field);
+  children.push(actions);
+
+  return section('Quick links', children);
+}
+
+// --- general / tabs / data sections --------------------------------------
+
+function buildGeneralSection(cfg) {
+  const theme = selectControl(
+    [
+      { value: 'auto', label: 'auto (system)' },
+      { value: 'dark', label: 'dark' },
+      { value: 'light', label: 'light' }
+    ],
+    cfg.theme,
+    (v) => commit((c) => { c.theme = v; })
+  );
+  const clock = selectControl(
+    [
+      { value: 'false', label: '24h' },
+      { value: 'true', label: '12h' }
+    ],
+    String(cfg.clock12h),
+    (v) => commit((c) => { c.clock12h = v === 'true'; })
+  );
+  return section('General', [row('theme', theme), row('clock', clock)]);
+}
+
+function buildTabsSection(cfg) {
+  const stale = numberControl(cfg.staleDays, 1, 30, (v) => commit((c) => { c.staleDays = v; }));
+  const scope = selectControl(
+    [
+      { value: 'window', label: 'current window' },
+      { value: 'all', label: 'all windows' }
+    ],
+    cfg.tabScope,
+    (v) => commit((c) => { c.tabScope = v; })
+  );
+  const jump = selectControl(
+    [
+      { value: 'true', label: 'on' },
+      { value: 'false', label: 'off' }
+    ],
+    String(cfg.jumpToExisting),
+    (v) => commit((c) => { c.jumpToExisting = v === 'true'; })
+  );
+  const cap = numberControl(cfg.sweptMax, 1, 100, (v) => commit((c) => { c.sweptMax = v; }));
+  const retention = numberControl(cfg.sweptRetentionDays, 1, 365, (v) => commit((c) => { c.sweptRetentionDays = v; }));
+  return section('Tabs', [
+    row('stale after (days)', stale),
+    row('scope', scope),
+    row('jump to existing tab', jump),
+    row('swept session cap', cap),
+    row('swept retention (days)', retention)
+  ]);
+}
+
+export function triggerDownload(filename, text, type = 'application/json') {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function buildDataSection() {
+  const actions = make('div', 'cfg-row');
+  actions.append(make('span', 'cfg-label', 'data'));
+
+  const buttons = make('div', 'cfg-field');
+
+  const exportBtn = make('button', 'cfg-btn', 'export JSON');
+  exportBtn.type = 'button';
+  exportBtn.addEventListener('click', () => {
+    const cfg = getState().config;
+    if (cfg) triggerDownload('newtab-config.json', `${JSON.stringify(cfg, null, 2)}\n`);
+  });
+  buttons.append(exportBtn);
+
+  const importBtn = make('button', 'cfg-btn', 'import JSON');
+  importBtn.type = 'button';
+  const fileInput = make('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'application/json,.json';
+  fileInput.hidden = true;
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    importErrors = [];
+    if (!file) return;
+    if (file.size > 262144) {
+      importErrors = ['file is too large (max 256 KB)'];
+      renderConfig();
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch (err) {
+      importErrors = [`invalid JSON: ${err.message}`];
+      renderConfig();
+      return;
+    }
+    const res = validateConfig(parsed);
+    if (!res.ok) {
+      importErrors = res.errors;
+      renderConfig();
+      return;
+    }
+    applyConfig(res.config);
+    showToast('config imported');
+    renderConfig();
+  });
+  importBtn.addEventListener('click', () => fileInput.click());
+  buttons.append(importBtn, fileInput);
+
+  const resetBtn = make('button', 'cfg-btn', 'reset all data');
+  resetBtn.type = 'button';
+  let armed = false;
+  let resetTimer = null;
+  resetBtn.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      resetBtn.textContent = 'press again to reset everything';
+      resetTimer = setTimeout(() => {
+        armed = false;
+        if (resetBtn.isConnected) resetBtn.textContent = 'reset all data';
+      }, 4000);
+      return;
+    }
+    clearTimeout(resetTimer);
+    armed = false;
+    await resetAllData();
+  });
+  buttons.append(resetBtn);
+  actions.append(buttons);
+
+  const children = [actions];
+
+  const rawRow = make('div', 'cfg-row');
+  rawRow.append(make('span', 'cfg-label', 'raw JSON'));
+  const rawField = make('div', 'cfg-field');
+  const rawBtn = make('button', 'cfg-btn', 'edit raw JSON');
+  rawBtn.type = 'button';
+  rawBtn.addEventListener('click', () => {
+    rawMode = true;
+    rawErrors = [];
+    importErrors = [];
+    rawText = JSON.stringify(getState().config, null, 2);
+    renderConfig();
+  });
+  rawField.append(rawBtn);
+  rawRow.append(rawField);
+  children.push(rawRow);
+
+  if (rawErrors.length) children.push(errorBlock(rawErrors));
+  if (importErrors.length) children.push(errorBlock(importErrors));
+
+  return section('Data', children);
+}
+
+function buildRawView() {
+  const frag = document.createDocumentFragment();
+  const sec = make('section', 'cfg-section');
+  sec.append(make('h3', 'cfg-section-title', 'raw JSON'));
+  sec.append(make('p', 'cfg-hint', 'the whole config; validated against the schema before saving'));
+
+  const area = make('textarea', 'cfg-textarea');
+  area.spellcheck = false;
+  area.value = rawText;
+  area.setAttribute('aria-label', 'Raw config JSON');
+  area.addEventListener('input', () => {
+    rawText = area.value;
+  });
+  sec.append(area);
+
+  if (rawErrors.length) sec.append(errorBlock(rawErrors));
+
+  const buttons = make('div', 'cfg-field');
+  buttons.style.marginTop = '12px';
+  const applyBtn = make('button', 'cfg-btn is-primary', 'apply JSON');
+  applyBtn.type = 'button';
+  applyBtn.addEventListener('click', applyRawJson);
+  const backBtn = make('button', 'cfg-btn', 'back to settings');
+  backBtn.type = 'button';
+  backBtn.addEventListener('click', () => {
+    rawMode = false;
+    rawErrors = [];
+    renderConfig();
+  });
+  buttons.append(applyBtn, backBtn);
+  sec.append(buttons);
+  frag.append(sec);
+  return frag;
+}
+
+function applyRawJson() {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    rawErrors = [`invalid JSON: ${err.message}`];
+    renderConfig();
+    return;
+  }
+  const res = validateConfig(parsed);
+  if (!res.ok) {
+    rawErrors = res.errors;
+    renderConfig();
+    return;
+  }
+  rawErrors = [];
+  rawText = JSON.stringify(res.config, null, 2);
+  applyConfig(res.config);
+  renderConfig();
+  showToast('config applied');
+}
+
+function renderConfig() {
+  const body = document.getElementById('config-body');
+  if (!body) return;
+  if (rawMode) {
+    body.replaceChildren(buildRawView());
+    if (rawErrors.length) {
+      const area = body.querySelector('textarea');
+      if (area) area.focus();
+    }
+    return;
+  }
+  const cfg = getState().config || defaultConfig();
+  const frag = document.createDocumentFragment();
+  frag.append(buildGeneralSection(cfg));
+  frag.append(buildTabsSection(cfg));
+  frag.append(buildLinksSection(cfg));
+  for (const builder of extraSections) {
+    try {
+      const node = builder(cfg);
+      if (node) frag.append(node);
+    } catch {
+      // A broken optional section should not take the overlay down.
+    }
+  }
+  frag.append(buildDataSection());
+  body.replaceChildren(frag);
+}
+
+export async function resetAllData() {
+  try {
+    await browser.storage.local.remove(['config', 'today', 'swept', 'savedPages', 'newsCache']);
+  } catch {
+    // ignore
+  }
+  clearCache();
+  const cfg = defaultConfig();
+  await setStored({ config: cfg });
+  setState({
+    config: cfg,
+    today: '',
+    todayEditing: false,
+    swept: [],
+    savedPages: [],
+    drawerOpen: false,
+    continueSlots: [],
+    toast: null
+  });
+  writeCache({ theme: cfg.theme, clock12h: false, links: cfg.links, today: '' });
+  importErrors = [];
+  rawErrors = [];
+  rawMode = false;
+  linkDrafts = [];
+  await refreshCounts();
+  await refreshContinue();
+  refreshPalette();
+  renderConfig();
+  showToast('reset to defaults');
+}
+
+export function openConfigOverlay({ addLink = false } = {}) {
+  const dialog = document.getElementById('config-dialog');
+  if (!dialog) return;
+  rawMode = false;
+  rawErrors = [];
+  importErrors = [];
+  linkDrafts = [];
+  renderConfig();
+  if (!dialog.open) dialog.showModal();
+  if (addLink) addDraft();
+}
+
+export async function initConfig() {
+  setAddLinkHandler(() => openConfigOverlay({ addLink: true }));
+  registerKey({
+    id: 'config',
+    key: ',',
+    display: ',',
+    label: 'Open config',
+    group: 'View',
+    mode: 'normal',
+    run: () => openConfigOverlay()
+  });
+  registerCommand({
+    name: 'config',
+    usage: '/config',
+    description: 'Open settings',
+    run: () => openConfigOverlay()
+  });
+
+  const dialog = document.getElementById('config-dialog');
+  if (dialog) {
+    dialog.addEventListener('close', () => {
+      rawMode = false;
+      rawErrors = [];
+      importErrors = [];
+      linkDrafts = [];
+    });
+  }
+
+  const stored = await getStored('config');
+  const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
+  if (!stored.config) await setStored({ config: cfg });
+  setState({ config: cfg });
+  writeCache({ theme: cfg.theme, clock12h: cfg.clock12h, links: cfg.links });
+}
