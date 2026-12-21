@@ -9,6 +9,8 @@ import { initLinks } from '../src/links.js';
 import { initReadLater } from '../src/readlater.js';
 import { readCache, readHintDismissed } from '../src/storage.js';
 import { setState } from '../src/state.js';
+import { initNews } from '../src/news.js';
+import { initContainers } from '../src/containers.js';
 
 const startedAt = performance.now();
 
@@ -24,6 +26,8 @@ initFocus();
 initKeys();
 initPalette();
 initSessions();
+initNews();
+initContainers();
 initTabDebt();
 initLinks();
 initToday();

@@ -123,13 +123,15 @@ function prefixMatches(url, target) {
 
 // Find an existing tab that already serves this link: same origin, and the
 // path prefix when the link has a non-root path. Current window wins, then
-// most recently accessed.
-export function findJumpTarget(link, tabs, currentWindowId = null) {
+// most recently accessed. With a container target, only tabs in that cookie
+// store match.
+export function findJumpTarget(link, tabs, currentWindowId = null, cookieStoreId = null) {
   const target = normalizeLinkUrl(link?.url);
   if (!target) return null;
   const candidates = [];
   for (const tab of tabs || []) {
     if (!tab || !tab.url) continue;
+    if (cookieStoreId && (tab.cookieStoreId || 'firefox-default') !== cookieStoreId) continue;
     const norm = normalizeUrl(tab.url);
     if (!norm || !prefixMatches(norm, target)) continue;
     candidates.push(tab);
@@ -146,14 +148,58 @@ export function findJumpTarget(link, tabs, currentWindowId = null) {
 
 // --- opening --------------------------------------------------------------
 
+let linkContainerResolver = null;
+
+// containers.js plugs in here: returns a cookieStoreId when the link should
+// open in a container, otherwise null.
+export function setLinkContainerResolver(fn) {
+  linkContainerResolver = typeof fn === 'function' ? fn : null;
+}
+
+function containerForLink(link) {
+  if (!link || !link.container) return null;
+  try {
+    return linkContainerResolver ? linkContainerResolver(link) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+async function createTabIn(options, cookieStoreId) {
+  try {
+    if (cookieStoreId) return await browser.tabs.create({ ...options, cookieStoreId });
+  } catch {
+    // cookies permission missing or the container is gone: fall back below
+  }
+  return browser.tabs.create(options);
+}
+
+async function openInContainerTab(url, cookieStoreId, sourceTabId) {
+  // tabs.create makes the new tab active, so close the caller's tab by id.
+  try {
+    await browser.tabs.create({ url, active: true, cookieStoreId });
+  } catch {
+    return false;
+  }
+  if (sourceTabId != null) {
+    try {
+      await browser.tabs.remove(sourceTabId);
+    } catch {
+      // already gone
+    }
+  }
+  return true;
+}
+
 export async function openLink(link, { forceFresh = false, background = false } = {}) {
   if (!link || !link.url) return;
   const cfg = getState().config || {};
   const ctx = await currentTabContext();
+  const cookieStoreId = containerForLink(link);
 
   if (background) {
     try {
-      await browser.tabs.create({ url: link.url, active: false });
+      await createTabIn({ url: link.url, active: false }, cookieStoreId);
     } catch {
       // ignore
     }
@@ -168,7 +214,7 @@ export async function openLink(link, { forceFresh = false, background = false } 
     } catch {
       tabs = [];
     }
-    const target = findJumpTarget(link, tabs, ctx.windowId);
+    const target = findJumpTarget(link, tabs, ctx.windowId, cookieStoreId);
     if (target && target.id !== ctx.tabId) {
       try {
         await browser.tabs.update(target.id, { active: true });
@@ -179,6 +225,12 @@ export async function openLink(link, { forceFresh = false, background = false } 
       }
       return;
     }
+  }
+
+  if (cookieStoreId) {
+    // tabs.update cannot move a tab into another container, so open a fresh
+    // tab in it and close this one.
+    if (await openInContainerTab(link.url, cookieStoreId, ctx.tabId)) return;
   }
 
   if (ctx.tabId == null) return;
@@ -201,6 +253,8 @@ export function requestAddLink() {
 }
 
 export async function loadLinks() {
+  // config.js owns loading state.config; only fill in links early if needed.
+  if (getState().config) return;
   const stored = await getStored('config');
   const links = stored.config && Array.isArray(stored.config.links) ? stored.config.links : DEFAULT_LINKS;
   const prev = getState().config || {};

@@ -145,6 +145,22 @@ export async function refreshContinue() {
   setState({ continueSlots: slots, swept });
 }
 
+// containers.js plugs in here: returns a cookieStoreId when swept tabs should
+// return to their original containers, otherwise null.
+let sweptContainerResolver = null;
+
+export function setSweptContainerResolver(fn) {
+  sweptContainerResolver = typeof fn === 'function' ? fn : null;
+}
+
+function restoredContainer(cookieStoreId) {
+  try {
+    return sweptContainerResolver ? sweptContainerResolver(cookieStoreId) || null : null;
+  } catch {
+    return null;
+  }
+}
+
 async function restoreSwept(id) {
   const stored = await getStored('swept');
   const list = Array.isArray(stored.swept) ? stored.swept : [];
@@ -155,8 +171,19 @@ async function restoreSwept(id) {
   }
   const tabs = record.tabs.filter((t) => t && t.url);
   for (let i = 0; i < tabs.length; i++) {
+    const active = i === 0;
+    const cookieStoreId = restoredContainer(tabs[i].cookieStoreId);
+    if (cookieStoreId) {
+      try {
+        await browser.tabs.create({ url: tabs[i].url, active, cookieStoreId });
+        continue;
+      } catch {
+        // Without the cookies permission or a live container, fall through to
+        // the default container.
+      }
+    }
     try {
-      await browser.tabs.create({ url: tabs[i].url, active: i === 0 });
+      await browser.tabs.create({ url: tabs[i].url, active });
     } catch {
       // Skip tabs that can no longer be opened.
     }

@@ -1004,6 +1004,21 @@ body {
   width: 13ch;
 }
 
+.cfg-container-list {
+  margin-top: 10px;
+}
+
+.cfg-container-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.c-toolbar {
+  border-bottom-color: var(--dim);
+}
+
 .cfg-inline-error {
   flex-basis: 100%;
   margin: 0;

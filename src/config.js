@@ -208,7 +208,7 @@ export function applyConfig(config) {
   refreshPalette();
 }
 
-function commit(mutator) {
+export function updateConfig(mutator) {
   const current = getState().config;
   if (!current) return false;
   const next = JSON.parse(JSON.stringify(current));
@@ -463,7 +463,7 @@ function buildLinkRow(entry, index, total, isDraft) {
         showErrors(res.errors);
         return;
       }
-      const added = commit((c) => c.links.push(res.link));
+      const added = updateConfig((c) => c.links.push(res.link));
       if (!added) {
         showErrors({ hotkey: 'that would break the config' });
         return;
@@ -519,7 +519,7 @@ function buildLinkRow(entry, index, total, isDraft) {
 // Patch an existing link. When quiet, skip rebuilding the dialog so typing
 // keeps focus.
 function editLink(id, patch, quiet = false) {
-  const ok = commit((c) => {
+  const ok = updateConfig((c) => {
     const target = c.links.find((l) => l.id === id);
     if (target) Object.assign(target, patch);
   });
@@ -532,7 +532,7 @@ function moveLink(id, delta) {
   const from = links.findIndex((l) => l.id === id);
   const to = from + delta;
   if (from < 0 || to < 0 || to >= links.length) return;
-  commit((c) => {
+  updateConfig((c) => {
     const [item] = c.links.splice(from, 1);
     c.links.splice(to, 0, item);
   });
@@ -541,7 +541,7 @@ function moveLink(id, delta) {
 }
 
 function deleteLink(id) {
-  commit((c) => {
+  updateConfig((c) => {
     c.links = c.links.filter((l) => l.id !== id);
   });
   renderConfig();
@@ -614,7 +614,7 @@ function buildGeneralSection(cfg) {
       { value: 'light', label: 'light' }
     ],
     cfg.theme,
-    (v) => commit((c) => { c.theme = v; })
+    (v) => updateConfig((c) => { c.theme = v; })
   );
   const clock = selectControl(
     [
@@ -622,20 +622,20 @@ function buildGeneralSection(cfg) {
       { value: 'true', label: '12h' }
     ],
     String(cfg.clock12h),
-    (v) => commit((c) => { c.clock12h = v === 'true'; })
+    (v) => updateConfig((c) => { c.clock12h = v === 'true'; })
   );
   return section('General', [row('theme', theme), row('clock', clock)]);
 }
 
 function buildTabsSection(cfg) {
-  const stale = numberControl(cfg.staleDays, 1, 30, (v) => commit((c) => { c.staleDays = v; }));
+  const stale = numberControl(cfg.staleDays, 1, 30, (v) => updateConfig((c) => { c.staleDays = v; }));
   const scope = selectControl(
     [
       { value: 'window', label: 'current window' },
       { value: 'all', label: 'all windows' }
     ],
     cfg.tabScope,
-    (v) => commit((c) => { c.tabScope = v; })
+    (v) => updateConfig((c) => { c.tabScope = v; })
   );
   const jump = selectControl(
     [
@@ -643,10 +643,10 @@ function buildTabsSection(cfg) {
       { value: 'false', label: 'off' }
     ],
     String(cfg.jumpToExisting),
-    (v) => commit((c) => { c.jumpToExisting = v === 'true'; })
+    (v) => updateConfig((c) => { c.jumpToExisting = v === 'true'; })
   );
-  const cap = numberControl(cfg.sweptMax, 1, 100, (v) => commit((c) => { c.sweptMax = v; }));
-  const retention = numberControl(cfg.sweptRetentionDays, 1, 365, (v) => commit((c) => { c.sweptRetentionDays = v; }));
+  const cap = numberControl(cfg.sweptMax, 1, 100, (v) => updateConfig((c) => { c.sweptMax = v; }));
+  const retention = numberControl(cfg.sweptRetentionDays, 1, 365, (v) => updateConfig((c) => { c.sweptRetentionDays = v; }));
   return section('Tabs', [
     row('stale after (days)', stale),
     row('scope', scope),

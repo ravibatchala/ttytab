@@ -181,12 +181,35 @@ export async function undoLast() {
   return true;
 }
 
+// containers.js plugs in here so undo can put swept tabs back in their
+// original containers when the cookies permission is on.
+let recreateContainerResolver = null;
+
+export function setRecreateContainerResolver(fn) {
+  recreateContainerResolver = typeof fn === 'function' ? fn : null;
+}
+
 async function recreateTabs(tabs, { activeFirst = false } = {}) {
   for (let i = 0; i < tabs.length; i++) {
     const tab = tabs[i];
     if (!tab || !tab.url) continue;
+    const active = activeFirst && i === 0;
+    let cookieStoreId = null;
     try {
-      await browser.tabs.create({ url: tab.url, active: activeFirst && i === 0 });
+      cookieStoreId = recreateContainerResolver ? recreateContainerResolver(tab.cookieStoreId) : null;
+    } catch {
+      cookieStoreId = null;
+    }
+    if (cookieStoreId) {
+      try {
+        await browser.tabs.create({ url: tab.url, active, cookieStoreId });
+        continue;
+      } catch {
+        // fall back to the default container
+      }
+    }
+    try {
+      await browser.tabs.create({ url: tab.url, active });
     } catch {
       // Skip tabs that can no longer be opened.
     }
@@ -284,7 +307,7 @@ export async function closeDuplicates() {
     return 0;
   }
 
-  const urls = toClose.map((t) => t.url);
+  const closedTabs = toClose.map((t) => ({ url: t.url, cookieStoreId: t.cookieStoreId }));
   try {
     await browser.tabs.remove(toClose.map((t) => t.id));
   } catch {
@@ -292,7 +315,7 @@ export async function closeDuplicates() {
   }
 
   armUndo(async () => {
-    await recreateTabs(urls.map((url) => ({ url })));
+    await recreateTabs(closedTabs);
   });
 
   showToast(`closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}`, {

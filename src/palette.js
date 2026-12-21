@@ -90,7 +90,7 @@ export function tabRow(tab, positions) {
     note: domainOf(tab.url),
     positions: positions || [],
     kind: 'tab',
-    payload: { id: tab.id, windowId: tab.windowId, url: tab.url }
+    payload: { id: tab.id, windowId: tab.windowId, url: tab.url, cookieStoreId: tab.cookieStoreId || null }
   };
 }
 
@@ -319,7 +319,14 @@ function buildSlashRows(raw, src, now) {
   return rows.slice(0, MAX_ROWS);
 }
 
-export function buildRows(query, src = sources, now = Date.now(), currentId = currentTabId) {
+let rowDecorator = null;
+
+// containers.js plugs in here to add a container dot to tab rows.
+export function setRowDecorator(fn) {
+  rowDecorator = typeof fn === 'function' ? fn : null;
+}
+
+function buildRowsRaw(query, src = sources, now = Date.now(), currentId = currentTabId) {
   const raw = String(query ?? '');
   const q = raw.trim();
   if (!q) return [];
@@ -358,6 +365,18 @@ export function buildRows(query, src = sources, now = Date.now(), currentId = cu
 
   rows.push(webRow(q));
   return rows;
+}
+
+export function buildRows(query, src = sources, now = Date.now(), currentId = currentTabId) {
+  const rows = buildRowsRaw(query, src, now, currentId);
+  if (!rowDecorator) return rows;
+  return rows.map((row) => {
+    try {
+      return rowDecorator(row) || row;
+    } catch {
+      return row;
+    }
+  });
 }
 
 // --- browser glue ---------------------------------------------------------

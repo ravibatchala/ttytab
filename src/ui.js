@@ -13,6 +13,7 @@ import {
   removeSweptSession,
   openSavedPage
 } from './readlater.js';
+import { containerClassFor } from './containers.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -246,6 +247,7 @@ function renderLinks(state) {
   const frag = document.createDocumentFragment();
   for (const link of links) {
     const btn = make('button', 'ql');
+    if (link.container) btn.classList.add(containerClassFor(link.container));
     btn.type = 'button';
     btn.setAttribute('aria-label', `Open ${link.name} (${link.url}), key ${link.hotkey}`);
     btn.title = link.url;
