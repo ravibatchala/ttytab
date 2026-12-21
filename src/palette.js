@@ -1,8 +1,9 @@
-// Command palette: fuzzy search over tabs, bookmarks and history, plus the
-// command bar rows. Pure row building is separated from browser calls.
+// Command palette: fuzzy search over tabs, bookmarks and history, inline
+// calculator, URL opens and slash commands. Row building is pure.
 
-import { getState, setState } from './state.js';
+import { getState, setState, showToast } from './state.js';
 import { rank } from './fuzzy.js';
+import { calcResult } from './calc.js';
 import { setPaletteHooks } from './keys.js';
 
 export const PALETTE_FOOTER = '\u2191\u2193 select \u00b7 \u23ce open \u00b7 esc back to normal';
@@ -18,6 +19,8 @@ const sources = {
 
 let currentTabId = null;
 let loaded = false;
+let historyTimer = null;
+let historySeq = 0;
 
 // --- pure helpers ---------------------------------------------------------
 
@@ -44,10 +47,34 @@ export function ago(timestamp, now = Date.now()) {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
-function isOwnNewTab(tab) {
-  if (!tab || typeof tab.url !== 'string') return false;
-  if (tab.id === currentTabId) return true;
-  return tab.url.startsWith('moz-extension://') && tab.url.includes('/newtab/newtab.html');
+// Accept explicit http(s) URLs, localhost, and domain-like strings.
+export function urlFromQuery(query) {
+  const q = String(query ?? '').trim();
+  if (!q || /\s/.test(q)) return null;
+  if (/^https?:\/\//i.test(q)) {
+    try {
+      return new URL(q).href;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    if (/^localhost(:\d+)?(\/.*)?$/i.test(q)) return new URL(`http://${q}`).href;
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#].*)?$/i.test(q)) return new URL(`https://${q}`).href;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isOwnNewTab(tab, currentId = currentTabId) {
+  if (!tab) return false;
+  if (currentId != null && tab.id === currentId) return true;
+  return (
+    typeof tab.url === 'string' &&
+    tab.url.startsWith('moz-extension://') &&
+    tab.url.includes('/newtab/newtab.html')
+  );
 }
 
 function rankWithBonus(query, items, getItem, bonus = () => 0) {
@@ -103,33 +130,229 @@ export function webRow(query) {
   };
 }
 
-export function buildRows(query, src = sources, now = Date.now()) {
-  const q = String(query ?? '').trim();
+export function calcRow(formatted) {
+  return {
+    tag: '=',
+    title: formatted,
+    note: 'copy result',
+    positions: [],
+    kind: 'calc',
+    payload: { value: formatted }
+  };
+}
+
+export function urlRow(query, href) {
+  const title = `open ${href}`;
+  const idx = title.indexOf(query.trim());
+  const positions = idx >= 0 ? Array.from({ length: query.trim().length }, (_, i) => idx + i) : [];
+  return {
+    tag: 'url',
+    title,
+    note: '',
+    positions,
+    kind: 'url',
+    payload: { url: href }
+  };
+}
+
+// --- slash commands -------------------------------------------------------
+
+const commands = [
+  { name: 'tabs', usage: '/tabs <q>', description: 'Search open tabs only', scoped: 'tabs', takesArg: true },
+  { name: 'hist', usage: '/hist <q>', description: 'Search history only', scoped: 'hist', takesArg: true },
+  { name: 'bm', usage: '/bm <q>', description: 'Search bookmarks only', scoped: 'bm', takesArg: true }
+];
+
+export function registerCommand(cmd) {
+  if (!cmd || !cmd.name) return;
+  const name = cmd.name.toLowerCase();
+  const entry = { ...cmd, name };
+  const i = commands.findIndex((c) => c.name === name);
+  if (i >= 0) commands[i] = entry;
+  else commands.push(entry);
+}
+
+export function getCommands() {
+  return commands.slice();
+}
+
+export function parseSlash(raw) {
+  const trimmed = String(raw ?? '').replace(/^\s+/, '');
+  if (!trimmed.startsWith('/')) return null;
+  const rest = trimmed.slice(1);
+  const m = /^(\S*)\s*([\s\S]*)$/.exec(rest);
+  const name = (m ? m[1] : '').toLowerCase();
+  const arg = m ? m[2].trim() : '';
+  return { name, arg, hasArg: Boolean(m && (m[2].length > 0 || /\s/.test(rest))) };
+}
+
+function commandListRows(typed, now, src) {
+  const prefixStart = 1;
+  const typedRows = commands
+    .filter((c) => c.name.startsWith(typed))
+    .map((c) => {
+      const positions = Array.from({ length: typed.length }, (_, i) => prefixStart + i);
+      const acceptsArg = Boolean(c.scoped || c.build || c.takesArg);
+      const exact = c.name === typed;
+      if (exact) {
+        if (c.build) {
+          return { kind: 'build', cmd: c, positions };
+        }
+        if (c.run) {
+          return {
+            row: {
+              tag: 'cmd',
+              title: c.usage,
+              note: c.description || '',
+              positions,
+              kind: 'run',
+              payload: { name: c.name, arg: '' }
+            }
+          };
+        }
+        return {
+          row: {
+            tag: 'cmd',
+            title: c.usage,
+            note: c.description || '',
+            positions,
+            kind: 'fill',
+            payload: { text: `/${c.name} ` }
+          }
+        };
+      }
+      return {
+        row: {
+          tag: 'cmd',
+          title: c.usage,
+          note: c.description || '',
+          positions,
+          kind: 'fill',
+          payload: { text: acceptsArg ? `/${c.name} ` : `/${c.name}` }
+        }
+      };
+    });
+  return typedRows;
+}
+
+function scopedRows(src, scoped, arg, now) {
+  if (!arg) return [];
+  const rows = [];
+  if (scoped === 'tabs') {
+    const ranked = rankWithBonus(
+      arg,
+      src.tabs.filter((t) => !isOwnNewTab(t, src.currentId)),
+      (t) => ({ title: t.title || t.url || '', url: t.url || '' }),
+      (t) => (t.windowId === src.currentWindowId ? 4 : 0)
+    );
+    for (const r of ranked) {
+      if (rows.length >= MAX_ROWS) break;
+      rows.push(tabRow(r.item, r.positions));
+    }
+  } else if (scoped === 'bm') {
+    for (const r of rank(arg, src.bookmarks, (b) => ({ title: b.title || '', url: b.url || '' }))) {
+      if (rows.length >= MAX_ROWS) break;
+      rows.push(bookmarkRow(r.item, r.positions));
+    }
+  } else if (scoped === 'hist') {
+    for (const r of rank(arg, src.history, (h) => ({ title: h.title || '', url: h.url || '' }))) {
+      if (rows.length >= MAX_ROWS) break;
+      rows.push(historyRow(r.item, r.positions, now));
+    }
+  }
+  return rows;
+}
+
+function buildSlashRows(raw, src, now) {
+  const parsed = parseSlash(raw);
+  if (!parsed) return [];
+  const { name, arg, hasArg } = parsed;
+
+  if (!name) {
+    return commandListRows('', now, src).map((e) => e.row).filter(Boolean);
+  }
+
+  const exact = commands.find((c) => c.name === name);
+  if (exact && hasArg) {
+    if (exact.scoped) {
+      if (!arg) {
+        return [{ tag: 'cmd', title: exact.usage, note: 'type to search', positions: [], kind: 'info', payload: {} }];
+      }
+      const rows = scopedRows(src, exact.scoped, arg, now);
+      if (!rows.length) {
+        return [{ tag: 'cmd', title: 'no matches', note: exact.usage, positions: [], kind: 'info', payload: {} }];
+      }
+      return rows;
+    }
+    if (exact.build) {
+      const rows = exact.build(arg, src, now) || [];
+      return rows.slice(0, MAX_ROWS);
+    }
+    if (exact.run) {
+      return [
+        {
+          tag: 'cmd',
+          title: exact.usage,
+          note: exact.description || '',
+          positions: [],
+          kind: 'run',
+          payload: { name: exact.name, arg }
+        }
+      ];
+    }
+  }
+
+  const entries = commandListRows(name, now, src);
+  const rows = [];
+  for (const entry of entries) {
+    if (entry.kind === 'build') {
+      const built = entry.cmd.build('', src, now) || [];
+      rows.push(...built);
+      continue;
+    }
+    if (entry.row) rows.push(entry.row);
+  }
+
+  if (!rows.length) {
+    return [{ tag: 'cmd', title: `unknown command /${name}`, note: '', positions: [], kind: 'info', payload: {} }];
+  }
+  return rows.slice(0, MAX_ROWS);
+}
+
+export function buildRows(query, src = sources, now = Date.now(), currentId = currentTabId) {
+  const raw = String(query ?? '');
+  const q = raw.trim();
   if (!q) return [];
 
-  const rows = [];
-  const budget = Math.max(0, MAX_ROWS - 1); // keep one slot for the web row
+  // Keep trailing whitespace so `/tabs ` can be told apart from `/tabs`.
+  if (q.startsWith('/')) return buildSlashRows(raw.replace(/^\s+/, ''), { ...src, currentId }, now);
+
+  const extras = [];
+  const calc = calcResult(q);
+  if (calc !== null) extras.push(calcRow(calc));
+  const href = urlFromQuery(q);
+  if (href) extras.push(urlRow(q, href));
+
+  const budget = Math.max(0, MAX_ROWS - 1 - extras.length); // web row takes the last slot
+  const rows = [...extras];
 
   const tabs = rankWithBonus(
     q,
-    src.tabs.filter((t) => !isOwnNewTab(t)),
+    src.tabs.filter((t) => !isOwnNewTab(t, currentId)),
     (t) => ({ title: t.title || t.url || '', url: t.url || '' }),
     (t) => (t.windowId === src.currentWindowId ? 4 : 0)
   );
 
-  const bookmarks = rank(q, src.bookmarks, (b) => ({ title: b.title || '', url: b.url || '' }));
-  const history = rank(q, src.history, (h) => ({ title: h.title || '', url: h.url || '' }));
-
   for (const r of tabs) {
-    if (rows.length >= budget) break;
+    if (rows.length >= extras.length + budget) break;
     rows.push(tabRow(r.item, r.positions));
   }
-  for (const r of bookmarks) {
-    if (rows.length >= budget) break;
+  for (const r of rank(q, src.bookmarks, (b) => ({ title: b.title || '', url: b.url || '' }))) {
+    if (rows.length >= extras.length + budget) break;
     rows.push(bookmarkRow(r.item, r.positions));
   }
-  for (const r of history) {
-    if (rows.length >= budget) break;
+  for (const r of rank(q, src.history, (h) => ({ title: h.title || '', url: h.url || '' }))) {
+    if (rows.length >= extras.length + budget) break;
     rows.push(historyRow(r.item, r.positions, now));
   }
 
@@ -207,10 +430,42 @@ export function refresh() {
   update({ resetSelection: false });
 }
 
+function scheduleHistorySearch(q) {
+  clearTimeout(historyTimer);
+  const seq = ++historySeq;
+  historyTimer = setTimeout(async () => {
+    let items = [];
+    try {
+      items = (await browser.history.search({ text: q, startTime: 0, maxResults: 50 })) || [];
+    } catch {
+      items = [];
+    }
+    if (seq !== historySeq) return;
+    if (getState().query.trim() !== q) return;
+    mergeHistory(items);
+    update({ resetSelection: false });
+  }, 60);
+}
+
 export function setQuery(value) {
   const q = value ?? '';
   if (getState().query === q) return;
   setState({ query: q });
+  update({ resetSelection: true });
+  clearTimeout(historyTimer);
+  historySeq++;
+  const trimmed = q.trim();
+  if (trimmed && !trimmed.startsWith('/')) scheduleHistorySearch(trimmed);
+}
+
+export function fillPrompt(text) {
+  const input = document.getElementById('prompt');
+  if (input) {
+    input.value = text;
+    input.focus();
+    input.setSelectionRange(text.length, text.length);
+  }
+  setState({ query: text });
   update({ resetSelection: true });
 }
 
@@ -285,6 +540,22 @@ export async function searchWeb(query) {
   }
 }
 
+async function copyResult(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    showToast(`copied ${value}`);
+  } catch {
+    showToast('could not copy');
+  }
+}
+
+export async function runCommand(name, arg = '') {
+  const cmd = commands.find((c) => c.name === name);
+  if (cmd && typeof cmd.run === 'function') {
+    await cmd.run(arg);
+  }
+}
+
 export async function openRow(row, { newTab = false } = {}) {
   if (!row) return;
   switch (row.kind) {
@@ -297,7 +568,17 @@ export async function openRow(row, { newTab = false } = {}) {
     case 'web':
       await searchWeb(row.payload.query);
       break;
+    case 'calc':
+      await copyResult(row.payload.value);
+      break;
+    case 'fill':
+      fillPrompt(row.payload.text);
+      break;
+    case 'run':
+      await runCommand(row.payload.name, row.payload.arg);
+      break;
     default:
+      // info and build placeholders do nothing
       break;
   }
 }
