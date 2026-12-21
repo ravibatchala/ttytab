@@ -31,6 +31,21 @@ export function setState(patch) {
   for (const fn of subscribers) fn(state);
 }
 
+let toastTimer = null;
+
+export function showToast(text, { undo = false, duration = 3000 } = {}) {
+  clearTimeout(toastTimer);
+  setState({ toast: { text, undo } });
+  toastTimer = setTimeout(() => {
+    if (getState().toast) setState({ toast: null });
+  }, duration);
+}
+
+export function hideToast() {
+  clearTimeout(toastTimer);
+  if (getState().toast) setState({ toast: null });
+}
+
 export function subscribe(fn) {
   subscribers.add(fn);
   fn(state);

@@ -1,4 +1,6 @@
 import { subscribe } from './state.js';
+import { clickRow } from './palette.js';
+import { enterInsert } from './focus.js';
 
 const els = {};
 
@@ -57,6 +59,151 @@ function cacheElements() {
   els.promptKeycap = document.getElementById('prompt-keycap');
   els.date = document.getElementById('date');
   els.clock = document.getElementById('clock');
+  els.hints = document.getElementById('hints');
+  els.palette = document.getElementById('palette');
+  els.rows = document.getElementById('palette-rows');
+  els.paletteFoot = document.getElementById('palette-foot');
+  els.toast = document.getElementById('toast');
+}
+
+function appendHighlighted(parent, text, positions) {
+  if (!positions || !positions.length) {
+    parent.textContent = text;
+    return;
+  }
+  const set = new Set(positions);
+  let buffer = '';
+  let bufferMatched = false;
+  const flush = () => {
+    if (!buffer) return;
+    if (bufferMatched) {
+      const span = document.createElement('span');
+      span.className = 'match';
+      span.textContent = buffer;
+      parent.append(span);
+    } else {
+      parent.append(document.createTextNode(buffer));
+    }
+    buffer = '';
+  };
+  for (let i = 0; i < text.length; i++) {
+    const matched = set.has(i);
+    if (buffer && matched !== bufferMatched) flush();
+    bufferMatched = matched;
+    buffer += text[i];
+  }
+  flush();
+}
+
+function renderPalette(state) {
+  const open = Boolean(state.paletteOpen);
+  if (els.palette) els.palette.hidden = !open;
+  if (!els.palette || !els.rows) return;
+
+  if (!open) {
+    els.rows.replaceChildren();
+    if (els.paletteFoot) els.paletteFoot.textContent = '';
+    if (els.prompt) els.prompt.removeAttribute('aria-activedescendant');
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  state.rows.forEach((row, index) => {
+    const li = document.createElement('li');
+    li.className = 'prow';
+    li.id = `prow-${index}`;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', index === state.selected ? 'true' : 'false');
+
+    const tag = document.createElement('span');
+    tag.className = 'ptag';
+    tag.textContent = row.tag;
+    li.append(tag);
+
+    if (row.dot) {
+      const dot = document.createElement('span');
+      dot.className = 'pdot';
+      dot.style.setProperty('--dot-color', row.dot.color);
+      dot.setAttribute('aria-hidden', 'true');
+      li.append(dot);
+    }
+
+    const title = document.createElement('span');
+    title.className = 'ptitle';
+    appendHighlighted(title, row.title, row.positions);
+    li.append(title);
+
+    if (row.note) {
+      const note = document.createElement('span');
+      note.className = 'pnote';
+      note.textContent = row.note;
+      li.append(note);
+    }
+
+    frag.append(li);
+  });
+  els.rows.replaceChildren(frag);
+
+  if (els.paletteFoot) els.paletteFoot.textContent = state.paletteFoot;
+  if (els.prompt && state.rows.length) {
+    els.prompt.setAttribute('aria-activedescendant', `prow-${state.selected}`);
+  } else if (els.prompt) {
+    els.prompt.removeAttribute('aria-activedescendant');
+  }
+}
+
+function renderToast(state) {
+  if (!els.toast) return;
+  const toast = state.toast;
+  els.toast.hidden = !toast;
+  if (!toast) {
+    els.toast.replaceChildren();
+    return;
+  }
+  const text = document.createElement('span');
+  text.textContent = toast.text;
+  els.toast.replaceChildren(text);
+  if (toast.undo) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    const kbd = document.createElement('kbd');
+    kbd.className = 'keycap';
+    kbd.textContent = 'u';
+    const label = document.createElement('span');
+    label.textContent = 'undo';
+    btn.append(kbd, label);
+    btn.setAttribute('aria-label', 'Undo, key u');
+    btn.addEventListener('click', () => {
+      els.toast.dispatchEvent(new CustomEvent('newtab:undo', { bubbles: true }));
+    });
+    els.toast.append(btn);
+  }
+}
+
+function wirePromptInteractions() {
+  if (els.hints) {
+    els.hints.addEventListener('click', (event) => {
+      const btn = event.target instanceof Element ? event.target.closest('[data-fill]') : null;
+      if (!btn || !els.prompt) return;
+      const value = btn.dataset.fill || '';
+      els.prompt.value = value;
+      enterInsert();
+      // Notify listeners (palette) that the value changed programmatically.
+      els.prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  if (els.rows) {
+    // Keep focus in the prompt while clicking a row.
+    els.rows.addEventListener('mousedown', (event) => event.preventDefault());
+    els.rows.addEventListener('click', (event) => {
+      const rowEl = event.target instanceof Element ? event.target.closest('.prow') : null;
+      if (!rowEl) return;
+      const index = Number(rowEl.id.replace('prow-', ''));
+      if (Number.isInteger(index)) clickRow(index);
+    });
+  }
 }
 
 function render(state) {
@@ -68,10 +215,13 @@ function render(state) {
     els.prompt.setAttribute('aria-expanded', state.paletteOpen ? 'true' : 'false');
   }
   if (els.promptKeycap) els.promptKeycap.textContent = state.focus === 'insert' ? '\u23ce' : '/';
+  renderPalette(state);
+  renderToast(state);
 }
 
 export function initUI() {
   cacheElements();
+  wirePromptInteractions();
   subscribe(render);
   scheduleClock(false);
 }

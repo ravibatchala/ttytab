@@ -70,6 +70,11 @@ export function initFocus() {
   // dialog or on the prompt are handled by their own listeners.
   document.addEventListener('click', (event) => {
     if (event.target instanceof Element && event.target.closest('dialog')) return;
+    // Clicks on the prompt, a hint, or a palette row leave focus in the input.
+    if (document.activeElement === promptInput()) {
+      dispatch({ type: 'insert' });
+      return;
+    }
     dispatch({ type: 'page-click' });
   });
 
