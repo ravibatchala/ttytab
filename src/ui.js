@@ -67,6 +67,9 @@ function cacheElements() {
   els.paletteFoot = document.getElementById('palette-foot');
   els.toast = document.getElementById('toast');
   els.continueBody = document.getElementById('continue-body');
+  els.footLeft = document.getElementById('foot-left');
+  els.footMid = document.getElementById('foot-mid');
+  els.footRight = document.getElementById('foot-right');
 }
 
 function make(tag, className, text) {
@@ -217,6 +220,28 @@ function renderPalette(state) {
   }
 }
 
+let lastFootSig = '';
+function renderFooter(state) {
+  if (!els.footLeft) return;
+  const c = state.counts || { tabs: 0, stale: 0, dupes: 0 };
+  const sig = JSON.stringify([c.tabs, c.stale, c.dupes]);
+  if (sig === lastFootSig) return;
+  lastFootSig = sig;
+
+  const left = document.createDocumentFragment();
+  const addCount = (value, label) => {
+    const span = make('span');
+    span.append(make('span', 'num', String(value)), document.createTextNode(` ${label}`));
+    left.append(span);
+  };
+  addCount(c.tabs, 'tabs');
+  left.append(make('span', 'sep', '\u00b7'));
+  addCount(c.stale, 'stale');
+  left.append(make('span', 'sep', '\u00b7'));
+  addCount(c.dupes, 'dupes');
+  els.footLeft.replaceChildren(left);
+}
+
 function renderToast(state) {
   if (!els.toast) return;
   const toast = state.toast;
@@ -282,6 +307,7 @@ function render(state) {
   if (els.promptKeycap) els.promptKeycap.textContent = state.focus === 'insert' ? '\u23ce' : '/';
   renderPalette(state);
   renderContinue(state);
+  renderFooter(state);
   renderToast(state);
 }
 
