@@ -1,9 +1,18 @@
-import { subscribe } from './state.js';
+import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
-import { restoreSlot } from './sessions.js';
+import { restoreSlot, relativeTime } from './sessions.js';
 import { undoLast, sweepStale } from './tabdebt.js';
 import { openLink, requestAddLink } from './links.js';
+import { registerKey, openKeysOverlay } from './keys.js';
+import { getStored, setStored, writeCache } from './storage.js';
+import {
+  readLaterCount,
+  toggleDrawer,
+  removeSavedPage,
+  removeSweptSession,
+  openSavedPage
+} from './readlater.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -45,16 +54,18 @@ export function formatClock(now, clock12h) {
   return `${hours}:${minutes} ${now.getHours() < 12 ? 'am' : 'pm'}`;
 }
 
-function paintClock(clock12h) {
+let clockMode12 = false;
+
+function paintClock() {
   const now = new Date();
   if (els.date) els.date.textContent = formatDate(now);
-  if (els.clock) els.clock.textContent = formatClock(now, Boolean(clock12h));
+  if (els.clock) els.clock.textContent = formatClock(now, clockMode12);
 }
 
-function scheduleClock(clock12h) {
-  paintClock(clock12h);
+function scheduleClock() {
+  paintClock();
   const delay = 60000 - (Date.now() % 60000) + 25;
-  setTimeout(() => scheduleClock(clock12h), delay);
+  setTimeout(() => scheduleClock(), delay);
 }
 
 function cacheElements() {
@@ -73,6 +84,7 @@ function cacheElements() {
   els.footMid = document.getElementById('foot-mid');
   els.footRight = document.getElementById('foot-right');
   els.links = document.getElementById('links');
+  els.drawer = document.getElementById('drawer');
 }
 
 function make(tag, className, text) {
@@ -257,11 +269,77 @@ function renderLinks(state) {
   els.links.replaceChildren(frag);
 }
 
+// --- today line -----------------------------------------------------------
+
+export function startTodayEdit() {
+  if (getState().todayEditing) return;
+  setState({ todayEditing: true });
+}
+
+async function saveToday(value) {
+  const today = String(value ?? '').slice(0, 80).trim();
+  setState({ today, todayEditing: false });
+  await setStored({ today });
+  writeCache({ today });
+}
+
+function cancelTodayEdit() {
+  setState({ todayEditing: false });
+}
+
+function buildTodayInput(state) {
+  const input = document.createElement('input');
+  input.className = 'today-input';
+  input.type = 'text';
+  input.maxLength = 80;
+  input.value = state.today || '';
+  input.setAttribute('aria-label', 'Today focus line');
+  let done = false;
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      done = true;
+      saveToday(input.value);
+      input.blur();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      done = true;
+      cancelTodayEdit();
+    }
+  });
+  input.addEventListener('blur', () => {
+    if (!done) {
+      done = true;
+      saveToday(input.value);
+    }
+  });
+  return input;
+}
+
+export async function initToday() {
+  registerKey({
+    id: 'today',
+    key: 't',
+    display: 't',
+    label: 'Edit the today line',
+    group: 'Focus',
+    mode: 'normal',
+    run: () => startTodayEdit()
+  });
+  const stored = await getStored('today');
+  if (typeof stored.today === 'string' && stored.today && stored.today !== getState().today) {
+    setState({ today: stored.today });
+    writeCache({ today: stored.today });
+  }
+}
+
 let lastFootSig = '';
 function renderFooter(state) {
   if (!els.footLeft) return;
   const c = state.counts || { tabs: 0, stale: 0, dupes: 0 };
-  const sig = JSON.stringify([c.tabs, c.stale, c.dupes]);
+  const readLater = readLaterCount(state);
+  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, state.today, state.todayEditing, readLater]);
   if (sig === lastFootSig) return;
   lastFootSig = sig;
 
@@ -284,6 +362,150 @@ function renderFooter(state) {
   sweep.addEventListener('click', () => sweepStale());
   left.append(sweep);
   els.footLeft.replaceChildren(left);
+
+  if (els.footMid) {
+    let todayNode;
+    if (state.todayEditing) {
+      todayNode = buildTodayInput(state);
+    } else {
+      todayNode = make('button', 'keybtn today-btn');
+      todayNode.type = 'button';
+      todayNode.setAttribute('aria-label', 'Edit the today line, key t');
+      const text = make('span', 'today-text', state.today || 'press t to set a focus');
+      if (!state.today) text.classList.add('is-empty');
+      todayNode.append(make('span', 'today-label', 'today: '), text, keycap('t'));
+      todayNode.addEventListener('click', () => startTodayEdit());
+    }
+    els.footMid.replaceChildren(todayNode);
+    if (state.todayEditing) {
+      todayNode.focus();
+      todayNode.select();
+    }
+  }
+
+  if (els.footRight) {
+    const right = document.createDocumentFragment();
+
+    const readBtn = make('button', 'keybtn');
+    readBtn.type = 'button';
+    readBtn.setAttribute('aria-label', `Toggle read later, key l, ${readLater} items`);
+    readBtn.append(keycap('l'), document.createTextNode(`read later (${readLater})`));
+    readBtn.addEventListener('click', () => toggleDrawer());
+    right.append(readBtn);
+
+    const keysBtn = make('button', 'keybtn');
+    keysBtn.type = 'button';
+    keysBtn.setAttribute('aria-label', 'Show keys, key ?');
+    keysBtn.append(keycap('?'), document.createTextNode('keys'));
+    keysBtn.addEventListener('click', () => openKeysOverlay());
+    right.append(keysBtn);
+
+    els.footRight.replaceChildren(right);
+  }
+}
+
+// --- read later drawer ----------------------------------------------------
+
+let drawerSig = '';
+const expandedSwept = new Set();
+
+function renderDrawer(state) {
+  if (!els.drawer) return;
+  els.drawer.hidden = !state.drawerOpen;
+  if (!state.drawerOpen) return;
+
+  const swept = state.swept || [];
+  const saved = state.savedPages || [];
+  const sig = JSON.stringify([
+    swept.map((s) => [s.id, s.createdAt, s.tabs.length]),
+    saved.map((p) => [p.id, p.url, p.title]),
+    [...expandedSwept]
+  ]);
+  if (sig === drawerSig) return;
+  drawerSig = sig;
+
+  const frag = document.createDocumentFragment();
+  const head = make('div', 'drawer-head');
+  head.append(make('h2', 'drawer-title', 'read later'));
+  const close = make('button', 'drawer-close', 'esc');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Close read later');
+  close.addEventListener('click', () => toggleDrawer(false));
+  head.append(close);
+  frag.append(head);
+
+  if (!swept.length && !saved.length) {
+    frag.append(make('p', 'empty-line', 'nothing saved yet'));
+    els.drawer.replaceChildren(frag);
+    return;
+  }
+
+  if (swept.length) {
+    const group = make('section', 'drawer-group');
+    group.append(make('h3', 'drawer-group-title', 'swept sessions'));
+    for (const session of swept) {
+      const n = session.tabs.length;
+      const label = `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt)}`;
+      const expanded = expandedSwept.has(session.id);
+
+      const row = make('div', 'drawer-item');
+      const open = make('button', 'drawer-open', label);
+      open.type = 'button';
+      open.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      open.addEventListener('click', () => {
+        if (expandedSwept.has(session.id)) expandedSwept.delete(session.id);
+        else expandedSwept.add(session.id);
+        drawerSig = '';
+        renderDrawer(state);
+      });
+      const remove = make('button', 'drawer-remove', 'remove');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Remove ${label} from read later`);
+      remove.addEventListener('click', () => removeSweptSession(session.id));
+      row.append(open, remove);
+      group.append(row);
+
+      if (expanded && n > 0) {
+        const list = make('ul', 'drawer-tabs');
+        for (const tab of session.tabs) {
+          const li = document.createElement('li');
+          li.className = 'drawer-item';
+          const tabBtn = make('button', 'drawer-open', tab.title || tab.url);
+          tabBtn.type = 'button';
+          tabBtn.title = tab.url;
+          tabBtn.addEventListener('click', () => openSavedPage(tab.url));
+          li.append(tabBtn);
+          list.append(li);
+        }
+        group.append(list);
+      } else if (expanded) {
+        group.append(make('p', 'empty-line', 'no tabs in this session'));
+      }
+    }
+    frag.append(group);
+  }
+
+  if (saved.length) {
+    const group = make('section', 'drawer-group');
+    group.append(make('h3', 'drawer-group-title', 'saved pages'));
+    for (const page of saved) {
+      const row = make('div', 'drawer-item');
+      const open = make('button', 'drawer-open', page.title || page.url);
+      open.type = 'button';
+      open.title = page.url;
+      open.addEventListener('click', () => openSavedPage(page.url));
+      const sub = make('span', 'drawer-sub', relativeTime(page.savedAt));
+      const remove = make('button', 'drawer-remove', 'remove');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Remove ${page.title || page.url} from read later`);
+      remove.addEventListener('click', () => removeSavedPage(page.id));
+      row.append(open, sub, remove);
+      group.append(row);
+    }
+    frag.append(group);
+  }
+
+  els.drawer.replaceChildren(frag);
 }
 
 function renderToast(state) {
@@ -340,6 +562,11 @@ function wirePromptInteractions() {
 
 function render(state) {
   if (state.config) applyTheme(state.config.theme);
+  const want12 = Boolean(state.config?.clock12h);
+  if (want12 !== clockMode12) {
+    clockMode12 = want12;
+    paintClock();
+  }
   document.body.className = `state-${state.focus}`;
   if (els.pill) els.pill.textContent = PILLS[state.focus] || PILLS.normal;
   if (els.prompt) {
@@ -351,6 +578,7 @@ function render(state) {
   renderContinue(state);
   renderLinks(state);
   renderFooter(state);
+  renderDrawer(state);
   renderToast(state);
 }
 
@@ -358,5 +586,5 @@ export function initUI() {
   cacheElements();
   wirePromptInteractions();
   subscribe(render);
-  scheduleClock(false);
+  scheduleClock();
 }
