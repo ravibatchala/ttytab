@@ -1,0 +1,276 @@
+// One key registry drives both dispatch and the `?` overlay so the list can
+// never drift from the behaviour.
+
+import { getState, setState } from './state.js';
+import { FOCUS, enterInsert, promptInput } from './focus.js';
+import { dismissHint } from './storage.js';
+
+export const RESERVED_KEYS = ['s', 'l', 't', 'u', ',', '?', '/', '1', '2', '3'];
+
+export function isReservedKey(key) {
+  return RESERVED_KEYS.includes(String(key).toLowerCase());
+}
+
+export function isAssignableHotkey(key) {
+  const k = String(key).toLowerCase();
+  return /^[a-z0-9]$/.test(k) && !isReservedKey(k);
+}
+
+const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Focus', 'Read later', 'View', 'Quick links'];
+
+const registry = [
+  {
+    id: 'search',
+    key: '/',
+    display: '/',
+    label: 'Search tabs, bookmarks and history',
+    group: 'Navigate',
+    mode: 'normal',
+    run: () => enterInsert()
+  },
+  {
+    id: 'escape',
+    key: 'Escape',
+    display: 'esc',
+    label: 'Clear the prompt, then back to normal',
+    group: 'Navigate',
+    mode: 'any'
+  },
+  {
+    id: 'help',
+    key: '?',
+    display: '?',
+    label: 'Show this keymap',
+    group: 'View',
+    mode: 'normal',
+    run: () => openKeysOverlay()
+  }
+];
+
+const paletteHints = [
+  { display: '\u2191 \u2193', label: 'Move selection' },
+  { display: '\u23ce', label: 'Open' },
+  { display: 'shift \u23ce', label: 'Open in a new tab' },
+  { display: 'ctrl j / ctrl k', label: 'Move selection' },
+  { display: 'esc', label: 'Clear, then back to normal' }
+];
+
+export function registerKey(action) {
+  if (!action || !action.id) return;
+  const existing = registry.findIndex((a) => a.id === action.id);
+  if (existing >= 0) registry[existing] = action;
+  else registry.push(action);
+}
+
+export function getKeymap() {
+  return registry.slice();
+}
+
+const paletteHooks = {
+  move() {},
+  open() {},
+  clear() {}
+};
+
+export function setPaletteHooks(hooks) {
+  Object.assign(paletteHooks, hooks);
+}
+
+let linkHandler = null;
+
+export function setLinkHandler(fn) {
+  linkHandler = fn;
+}
+
+function isEditable(target) {
+  if (!(target instanceof Element)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+function modalOpen() {
+  return Boolean(document.querySelector('dialog[open]'));
+}
+
+function runAction(action, event) {
+  if (!action) return false;
+  if (typeof action.run !== 'function') return false;
+  event.preventDefault();
+  action.run(event);
+  return true;
+}
+
+function onPromptKey(event, input) {
+  const key = event.key;
+  if (key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    if (getState().query) paletteHooks.clear();
+    else input.blur();
+    return;
+  }
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    if (getState().paletteOpen) {
+      event.preventDefault();
+      paletteHooks.move(key === 'ArrowDown' ? 1 : -1);
+    }
+    return;
+  }
+  if (key === 'Enter' && !event.isComposing) {
+    if (getState().paletteOpen) {
+      event.preventDefault();
+      paletteHooks.open({ newTab: event.shiftKey });
+    }
+  }
+}
+
+function onKeyDown(event) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (modalOpen()) return;
+
+  const state = getState();
+  const target = event.target instanceof Element ? event.target : null;
+  const input = promptInput();
+  const onPrompt = target === input;
+
+  // Ctrl+J / Ctrl+K move through the palette while typing.
+  if (event.ctrlKey && !event.altKey && !event.metaKey) {
+    const k = event.key.toLowerCase();
+    if (onPrompt && (k === 'j' || k === 'k')) {
+      if (state.paletteOpen) {
+        event.preventDefault();
+        paletteHooks.move(k === 'j' ? 1 : -1);
+      }
+    }
+    return;
+  }
+
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+
+  if (onPrompt) {
+    onPromptKey(event, input);
+    return;
+  }
+
+  if (isEditable(target)) return;
+
+  if (event.key === 'Escape') {
+    if (state.drawerOpen) {
+      event.preventDefault();
+      setState({ drawerOpen: false });
+    }
+    return;
+  }
+
+  if (state.focus !== FOCUS.NORMAL) return;
+
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const action = registry.find((a) => a.mode === 'normal' && a.key === key && a.run);
+  if (action && runAction(action, event)) return;
+
+  if (linkHandler && key.length === 1) {
+    if (linkHandler(key, { shift: event.shiftKey, event })) event.preventDefault();
+  }
+}
+
+// --- keys overlay -------------------------------------------------------
+
+function keycap(text) {
+  const kbd = document.createElement('kbd');
+  kbd.className = 'keycap';
+  kbd.textContent = text;
+  return kbd;
+}
+
+function overlayRow(display, label, note) {
+  const row = document.createElement('div');
+  row.className = 'keys-row';
+  row.append(keycap(display));
+  const name = document.createElement('span');
+  name.className = 'keys-name';
+  name.textContent = label;
+  row.append(name);
+  if (note) {
+    const n = document.createElement('span');
+    n.className = 'keys-note';
+    n.textContent = note;
+    row.append(n);
+  }
+  return row;
+}
+
+function overlayGroup(title, rows) {
+  const group = document.createElement('section');
+  group.className = 'keys-group';
+  const h = document.createElement('h3');
+  h.className = 'keys-group-title';
+  h.textContent = title;
+  group.append(h);
+  for (const r of rows) group.append(r);
+  return group;
+}
+
+function renderKeysOverlay() {
+  const body = document.getElementById('keys-body');
+  if (!body) return;
+  body.replaceChildren();
+
+  const state = getState();
+  const groups = new Map();
+
+  for (const action of registry) {
+    if (!action.display) continue;
+    const title = action.group || 'Other';
+    if (!groups.has(title)) groups.set(title, []);
+    groups.get(title).push(overlayRow(action.display, action.label, action.note));
+  }
+
+  // Quick link hotkeys are live data, not static actions.
+  if (Array.isArray(state.config?.links) && state.config.links.length) {
+    const rows = state.config.links.map((link) =>
+      overlayRow(link.hotkey, link.name, link.container ? `container ${link.container}` : '')
+    );
+    groups.set('Quick links', rows);
+  }
+
+  groups.set('Palette', paletteHints.map((h) => overlayRow(h.display, h.label)));
+
+  const ordered = [...groups.keys()].sort((a, b) => {
+    const ia = GROUP_ORDER.indexOf(a);
+    const ib = GROUP_ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+
+  for (const title of ordered) {
+    body.append(overlayGroup(title, groups.get(title)));
+  }
+
+  const note = document.createElement('p');
+  note.className = 'empty-line';
+  note.style.marginTop = '18px';
+  note.textContent =
+    'reserved for the page: s l t u , ? / 1 2 3 esc \u00b7 quick-link keys are single letters or digits 0 4-9';
+  body.append(note);
+}
+
+export function openKeysOverlay() {
+  const dialog = document.getElementById('keys-dialog');
+  if (!dialog) return;
+  renderKeysOverlay();
+  if (!dialog.open) dialog.showModal();
+  dismissHint();
+  if (getState().firstRunHint) setState({ firstRunHint: false });
+}
+
+export function initKeys() {
+  document.addEventListener('keydown', onKeyDown);
+  const dialog = document.getElementById('keys-dialog');
+  if (dialog) {
+    dialog.addEventListener('close', () => {
+      if (getState().focus === FOCUS.URLBAR && document.hasFocus()) {
+        setState({ focus: FOCUS.NORMAL });
+      }
+    });
+  }
+}
