@@ -1,8 +1,10 @@
 import { subscribe } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
+import { restoreSlot } from './sessions.js';
 
 const els = {};
+let lastContinueSig = '';
 
 const PILLS = {
   urlbar: 'URL BAR \u00b7 esc',
@@ -64,6 +66,69 @@ function cacheElements() {
   els.rows = document.getElementById('palette-rows');
   els.paletteFoot = document.getElementById('palette-foot');
   els.toast = document.getElementById('toast');
+  els.continueBody = document.getElementById('continue-body');
+}
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function keycap(text) {
+  const kbd = document.createElement('kbd');
+  kbd.className = 'keycap';
+  kbd.textContent = text;
+  return kbd;
+}
+
+function renderContinue(state) {
+  const body = els.continueBody;
+  if (!body) return;
+  const slots = state.continueSlots || [];
+  const sig = JSON.stringify([
+    slots.map((s) => [s.kind, s.title, s.meta, s.minor, s.action, s.sessionId || s.id || '']),
+    state.firstRunHint
+  ]);
+  if (sig === lastContinueSig) return;
+  lastContinueSig = sig;
+
+  const frag = document.createDocumentFragment();
+
+  if (!slots.length) {
+    frag.append(make('p', 'empty-line', 'no closed sessions yet'));
+    frag.append(make('p', 'empty-line', 'close a window and it will show up here'));
+    if (state.firstRunHint) frag.append(make('p', 'empty-line', 'press ? for keys'));
+    body.replaceChildren(frag);
+    return;
+  }
+
+  const top = slots[0];
+  const card = make('button', 'slot-main');
+  card.type = 'button';
+  card.setAttribute('aria-label', `Restore ${top.title}, key 1`);
+  card.append(keycap('1'));
+  const title = make('span', 'slot-title', top.title);
+  title.title = top.title;
+  card.append(title, make('span', 'slot-meta', top.meta), make('span', 'slot-gap'), make('span', 'slot-action', top.action));
+  card.addEventListener('click', () => restoreSlot(0));
+  frag.append(card);
+
+  if (slots.length > 1) {
+    const minor = make('div', 'slots-minor');
+    slots.slice(1).forEach((slot, i) => {
+      const btn = make('button', 'slot-minor');
+      btn.type = 'button';
+      btn.setAttribute('aria-label', `Restore ${slot.minor}, key ${i + 2}`);
+      btn.append(keycap(String(i + 2)), make('span', 'slot-text', slot.minor));
+      btn.addEventListener('click', () => restoreSlot(i + 1));
+      minor.append(btn);
+    });
+    frag.append(minor);
+  }
+
+  body.replaceChildren(frag);
 }
 
 function appendHighlighted(parent, text, positions) {
@@ -216,6 +281,7 @@ function render(state) {
   }
   if (els.promptKeycap) els.promptKeycap.textContent = state.focus === 'insert' ? '\u23ce' : '/';
   renderPalette(state);
+  renderContinue(state);
   renderToast(state);
 }
 

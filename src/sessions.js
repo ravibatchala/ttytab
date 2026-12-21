@@ -1,0 +1,206 @@
+// Continue row: recently closed windows and swept sessions. Merging and
+// formatting are pure; restoring talks to the sessions API.
+
+import { getState, setState } from './state.js';
+import { registerKey } from './keys.js';
+import { getStored, setStored, writeCache } from './storage.js';
+
+const DAY = 86400000;
+
+export function relativeTime(timestamp, now = Date.now()) {
+  if (!timestamp) return '';
+  const diff = Math.max(0, now - timestamp);
+  if (diff < 60000) return 'just now';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+  if (diff < DAY) return `${Math.floor(diff / 3600000)}h ago`;
+  if (diff < 2 * DAY) return 'yesterday';
+  return `${Math.floor(diff / DAY)}d ago`;
+}
+
+export function truncateTitle(title, max = 40) {
+  const t = String(title ?? '').trim() || 'untitled';
+  if (t.length <= max) return t;
+  return `${t.slice(0, max - 1).trimEnd()}\u2026`;
+}
+
+export function slotTitle(tabs) {
+  const first = tabs[0] || {};
+  const base = truncateTitle(first.title || first.url || 'untitled');
+  const more = tabs.length - 1;
+  return more > 0 ? `${base} + ${more} more` : base;
+}
+
+export function pruneSwept(list, now = Date.now(), max = 20, retentionDays = 30) {
+  if (!Array.isArray(list)) return [];
+  const cutoff = now - retentionDays * DAY;
+  return list
+    .filter((s) => s && typeof s.id === 'string' && Array.isArray(s.tabs) && typeof s.createdAt === 'number')
+    .filter((s) => s.createdAt >= cutoff)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, Math.max(1, max))
+    .map((s) => ({
+      id: s.id,
+      createdAt: s.createdAt,
+      tabs: s.tabs.map((t) => ({
+        url: String(t.url || ''),
+        title: String(t.title || ''),
+        favIconUrl: t.favIconUrl || undefined,
+        cookieStoreId: t.cookieStoreId || undefined
+      }))
+    }));
+}
+
+function sanitizeTabs(tabs) {
+  return (tabs || []).map((t) => ({
+    url: String(t.url || ''),
+    title: String(t.title || ''),
+    favIconUrl: t.favIconUrl || undefined,
+    cookieStoreId: t.cookieStoreId || undefined
+  }));
+}
+
+function decorateSlot(candidate, now) {
+  const tabs = sanitizeTabs(candidate.tabs);
+  const n = tabs.length;
+  const rel = relativeTime(candidate.time, now);
+  if (candidate.kind === 'swept') {
+    return {
+      kind: 'swept',
+      id: candidate.id,
+      time: candidate.time,
+      tabs,
+      title: `swept \u00b7 ${n} stale tabs`,
+      meta: `${n} tabs \u00b7 swept ${rel}`,
+      minor: `swept \u00b7 ${n} stale tabs \u00b7 ${rel}`,
+      action: 'restore'
+    };
+  }
+  const title = slotTitle(tabs);
+  return {
+    kind: 'closed',
+    sessionId: candidate.id,
+    time: candidate.time,
+    tabs,
+    title,
+    meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 closed ${rel}`,
+    minor: title,
+    action: 'restore all'
+  };
+}
+
+// recentClosed comes straight from sessions.getRecentlyClosed; swept from storage.
+export function buildContinue(recentClosed = [], swept = [], now = Date.now(), limit = 3) {
+  const multi = [];
+  const singles = [];
+
+  for (const s of recentClosed) {
+    if (!s || !s.id) continue;
+    const time = s.lastModified || now;
+    if (s.window && Array.isArray(s.window.tabs) && s.window.tabs.length) {
+      const candidate = { kind: 'closed', id: s.id, tabs: s.window.tabs, time };
+      if (s.window.tabs.length >= 2) multi.push(candidate);
+      else singles.push(candidate);
+    } else if (s.tab) {
+      singles.push({ kind: 'closed', id: s.id, tabs: [s.tab], time });
+    }
+  }
+
+  // Prefer closed windows; only fall back to single tabs when there are few.
+  const candidates = [...multi];
+  if (multi.length < 3) candidates.push(...singles);
+  for (const s of swept) {
+    if (!s || !Array.isArray(s.tabs)) continue;
+    candidates.push({ kind: 'swept', id: s.id, tabs: s.tabs, time: s.createdAt || 0 });
+  }
+
+  candidates.sort((a, b) => b.time - a.time);
+  return candidates.slice(0, Math.max(0, limit)).map((c) => decorateSlot(c, now));
+}
+
+// --- browser glue ---------------------------------------------------------
+
+function configLimits() {
+  const cfg = getState().config || {};
+  return {
+    max: Number.isFinite(cfg.sweptMax) ? cfg.sweptMax : 20,
+    retentionDays: Number.isFinite(cfg.sweptRetentionDays) ? cfg.sweptRetentionDays : 30
+  };
+}
+
+export async function loadSwept() {
+  const { max, retentionDays } = configLimits();
+  const stored = await getStored('swept');
+  return pruneSwept(stored.swept || [], Date.now(), max, retentionDays);
+}
+
+export async function refreshContinue() {
+  let recent = [];
+  try {
+    recent = (await browser.sessions.getRecentlyClosed({ maxResults: 25 })) || [];
+  } catch {
+    recent = [];
+  }
+  const swept = await loadSwept();
+  const slots = buildContinue(recent, swept, Date.now(), 3);
+  setState({ continueSlots: slots, swept });
+}
+
+async function restoreSwept(id) {
+  const stored = await getStored('swept');
+  const list = Array.isArray(stored.swept) ? stored.swept : [];
+  const record = list.find((s) => s && s.id === id);
+  if (!record) {
+    await refreshContinue();
+    return;
+  }
+  const tabs = record.tabs.filter((t) => t && t.url);
+  for (let i = 0; i < tabs.length; i++) {
+    try {
+      await browser.tabs.create({ url: tabs[i].url, active: i === 0 });
+    } catch {
+      // Skip tabs that can no longer be opened.
+    }
+  }
+  await setStored({ swept: list.filter((s) => s && s.id !== id) });
+  await refreshContinue();
+}
+
+export async function restoreSlot(index) {
+  const slot = getState().continueSlots[index];
+  if (!slot) return;
+  if (slot.kind === 'closed') {
+    if (!slot.sessionId) return; // painted from cache, not hydrated yet
+    try {
+      await browser.sessions.restore(slot.sessionId);
+    } catch {
+      // Session is gone; the list refreshes below.
+    }
+    await refreshContinue();
+    return;
+  }
+  if (slot.kind === 'swept') {
+    await restoreSwept(slot.id);
+  }
+}
+
+export function sessionKeymapEntries() {
+  return [0, 1, 2].map((i) => ({
+    id: `continue-${i + 1}`,
+    key: String(i + 1),
+    display: String(i + 1),
+    label: `Restore continue slot ${i + 1}`,
+    group: 'Continue',
+    mode: 'normal',
+    run: () => restoreSlot(i)
+  }));
+}
+
+export async function initSessions() {
+  for (const entry of sessionKeymapEntries()) registerKey(entry);
+
+  window.addEventListener('focus', () => {
+    if (document.hasFocus()) refreshContinue();
+  });
+
+  await refreshContinue();
+}

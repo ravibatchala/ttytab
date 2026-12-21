@@ -2,7 +2,9 @@ import { initUI, applyTheme } from '../src/ui.js';
 import { initFocus } from '../src/focus.js';
 import { initKeys } from '../src/keys.js';
 import { initPalette } from '../src/palette.js';
-import { readCache } from '../src/storage.js';
+import { initSessions } from '../src/sessions.js';
+import { readCache, readHintDismissed } from '../src/storage.js';
+import { setState } from '../src/state.js';
 
 const startedAt = performance.now();
 
@@ -10,9 +12,12 @@ const startedAt = performance.now();
 const cache = readCache();
 if (cache && cache.theme) applyTheme(cache.theme);
 
+if (readHintDismissed()) setState({ firstRunHint: false });
+
 initUI();
 initFocus();
 initKeys();
 initPalette();
+initSessions();
 
 console.debug(`[newtab] first paint ${Math.round(performance.now() - startedAt)}ms`);
