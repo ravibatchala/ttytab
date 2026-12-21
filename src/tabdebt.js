@@ -1,8 +1,14 @@
 // Tab debt: what counts as stale, what counts as a duplicate, and the live
 // footer counts. Pure helpers first, browser glue at the bottom.
 
-import { getState, setState } from './state.js';
-import { writeCache } from './storage.js';
+import { getState, setState, showToast, hideToast } from './state.js';
+import { writeCache, getStored, setStored } from './storage.js';
+import { registerKey } from './keys.js';
+import { registerCommand } from './palette.js';
+import { pruneSwept, refreshContinue } from './sessions.js';
+
+const UNDO_WINDOW = 10000;
+let pendingUndo = null;
 
 const DAY = 86400000;
 
@@ -141,8 +147,198 @@ function scheduleRefresh() {
   }, 250);
 }
 
+// --- sweep, duplicates and undo -------------------------------------------
+
+export function armUndo(run, duration = UNDO_WINDOW) {
+  if (pendingUndo) clearTimeout(pendingUndo.timer);
+  const entry = { run, timer: null };
+  entry.timer = setTimeout(() => {
+    if (pendingUndo === entry) pendingUndo = null;
+  }, duration);
+  pendingUndo = entry;
+}
+
+export function hasPendingUndo() {
+  return Boolean(pendingUndo);
+}
+
+export async function undoLast() {
+  if (!pendingUndo) {
+    showToast('nothing to undo', { duration: 2000 });
+    return false;
+  }
+  const entry = pendingUndo;
+  pendingUndo = null;
+  clearTimeout(entry.timer);
+  hideToast();
+  try {
+    await entry.run();
+  } catch {
+    // best effort
+  }
+  await refreshCounts();
+  await refreshContinue();
+  return true;
+}
+
+async function recreateTabs(tabs, { activeFirst = false } = {}) {
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    if (!tab || !tab.url) continue;
+    try {
+      await browser.tabs.create({ url: tab.url, active: activeFirst && i === 0 });
+    } catch {
+      // Skip tabs that can no longer be opened.
+    }
+  }
+}
+
+async function saveSweptRecord(record) {
+  const cfg = getState().config || {};
+  const stored = await getStored('swept');
+  const list = Array.isArray(stored.swept) ? stored.swept : [];
+  const next = pruneSwept(
+    [record, ...list],
+    Date.now(),
+    Number.isFinite(cfg.sweptMax) ? cfg.sweptMax : 20,
+    Number.isFinite(cfg.sweptRetentionDays) ? cfg.sweptRetentionDays : 30
+  );
+  await setStored({ swept: next });
+}
+
+export async function sweepStale() {
+  const cfg = getState().config || {};
+  const ctx = await currentTabContext();
+  const windowId = ctx.windowId ?? currentWindowId;
+  const scope = cfg.tabScope === 'all' ? 'all' : 'window';
+  let tabs = [];
+  try {
+    tabs = (await browser.tabs.query({})) || [];
+  } catch {
+    tabs = [];
+  }
+
+  const stale = staleTabs(tabs, {
+    now: Date.now(),
+    staleDays: Number.isFinite(cfg.staleDays) ? cfg.staleDays : 3,
+    scope,
+    windowId
+  });
+
+  if (!stale.length) {
+    showToast('nothing stale');
+    return 0;
+  }
+
+  const record = {
+    id: `swept-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: Date.now(),
+    tabs: stale.map((t) => ({
+      url: t.url,
+      title: t.title || '',
+      favIconUrl: t.favIconUrl,
+      cookieStoreId: t.cookieStoreId
+    }))
+  };
+
+  await saveSweptRecord(record);
+  try {
+    await browser.tabs.remove(stale.map((t) => t.id));
+  } catch {
+    // Some tabs may already be gone.
+  }
+
+  armUndo(async () => {
+    await recreateTabs(record.tabs);
+    const stored = await getStored('swept');
+    const list = Array.isArray(stored.swept) ? stored.swept : [];
+    await setStored({ swept: list.filter((s) => s && s.id !== record.id) });
+  });
+
+  showToast(`swept ${stale.length} tabs`, { undo: true, duration: UNDO_WINDOW });
+  await refreshContinue();
+  await refreshCounts();
+  return stale.length;
+}
+
+export async function closeDuplicates() {
+  const cfg = getState().config || {};
+  const ctx = await currentTabContext();
+  const windowId = ctx.windowId ?? currentWindowId;
+  const scope = cfg.tabScope === 'all' ? 'all' : 'window';
+  let tabs = [];
+  try {
+    tabs = (await browser.tabs.query({})) || [];
+  } catch {
+    tabs = [];
+  }
+
+  const toClose = [];
+  for (const group of duplicateGroups(tabs, { scope, windowId })) {
+    const { close } = pickDuplicateClose(group);
+    for (const t of close) toClose.push(t);
+  }
+
+  if (!toClose.length) {
+    showToast('no duplicates');
+    return 0;
+  }
+
+  const urls = toClose.map((t) => t.url);
+  try {
+    await browser.tabs.remove(toClose.map((t) => t.id));
+  } catch {
+    // Some tabs may already be gone.
+  }
+
+  armUndo(async () => {
+    await recreateTabs(urls.map((url) => ({ url })));
+  });
+
+  showToast(`closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}`, {
+    undo: true,
+    duration: UNDO_WINDOW
+  });
+  await refreshCounts();
+  return toClose.length;
+}
+
+export function initTabDebtKeys() {
+  registerKey({
+    id: 'sweep',
+    key: 's',
+    display: 's',
+    label: 'Sweep stale tabs',
+    group: 'Tabs',
+    mode: 'normal',
+    run: () => sweepStale()
+  });
+  registerKey({
+    id: 'undo',
+    key: 'u',
+    display: 'u',
+    label: 'Undo the last sweep or duplicate close',
+    group: 'Tabs',
+    mode: 'normal',
+    run: () => undoLast()
+  });
+  registerCommand({
+    name: 'sweep',
+    usage: '/sweep',
+    description: 'Close stale tabs into a reversible session',
+    run: () => sweepStale()
+  });
+  registerCommand({
+    name: 'dupe',
+    usage: '/dupe',
+    description: 'Close duplicate tabs, keeping one per group',
+    run: () => closeDuplicates()
+  });
+}
+
 export async function initTabDebt() {
   currentWindowId = (await currentTabContext()).windowId;
+  initTabDebtKeys();
   for (const evt of ['onCreated', 'onRemoved', 'onUpdated', 'onActivated']) {
     try {
       browser.tabs[evt].addListener(scheduleRefresh);

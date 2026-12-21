@@ -2,6 +2,7 @@ import { subscribe } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { restoreSlot } from './sessions.js';
+import { undoLast, sweepStale } from './tabdebt.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -239,6 +240,13 @@ function renderFooter(state) {
   addCount(c.stale, 'stale');
   left.append(make('span', 'sep', '\u00b7'));
   addCount(c.dupes, 'dupes');
+  left.append(make('span', 'sep', '\u00b7'));
+  const sweep = make('button', 'keybtn');
+  sweep.type = 'button';
+  sweep.setAttribute('aria-label', 'Sweep stale tabs, key s');
+  sweep.append(keycap('s'), document.createTextNode('sweep'));
+  sweep.addEventListener('click', () => sweepStale());
+  left.append(sweep);
   els.footLeft.replaceChildren(left);
 }
 
@@ -264,9 +272,7 @@ function renderToast(state) {
     label.textContent = 'undo';
     btn.append(kbd, label);
     btn.setAttribute('aria-label', 'Undo, key u');
-    btn.addEventListener('click', () => {
-      els.toast.dispatchEvent(new CustomEvent('newtab:undo', { bubbles: true }));
-    });
+    btn.addEventListener('click', () => undoLast());
     els.toast.append(btn);
   }
 }

@@ -551,9 +551,15 @@ async function copyResult(value) {
 
 export async function runCommand(name, arg = '') {
   const cmd = commands.find((c) => c.name === name);
-  if (cmd && typeof cmd.run === 'function') {
-    await cmd.run(arg);
-  }
+  if (!cmd || typeof cmd.run !== 'function') return;
+  await cmd.run(arg);
+  if (cmd.keepOpen) return;
+  // Commands act on the page, not on the query: clear the prompt and leave insert.
+  const input = document.getElementById('prompt');
+  if (input) input.value = '';
+  setState({ query: '' });
+  update({ resetSelection: true });
+  if (input && document.activeElement === input) input.blur();
 }
 
 export async function openRow(row, { newTab = false } = {}) {
