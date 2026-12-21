@@ -1,0 +1,219 @@
+// Quick links: hotkey assignment, validation, jump-to-existing and opening.
+
+import { getState, setState, showToast } from './state.js';
+import { setLinkHandler, isReservedKey, isAssignableHotkey } from './keys.js';
+import { normalizeUrl, currentTabContext } from './tabdebt.js';
+import { getStored, writeCache } from './storage.js';
+
+export const DEFAULT_LINKS = [
+  { id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g', container: null },
+  { id: 'mail', name: 'mail', url: 'https://mail.google.com', hotkey: 'm', container: null },
+  { id: 'youtube', name: 'youtube', url: 'https://youtube.com', hotkey: 'y', container: null },
+  { id: 'calendar', name: 'calendar', url: 'https://calendar.google.com', hotkey: 'c', container: null },
+  { id: 'drive', name: 'drive', url: 'https://drive.google.com', hotkey: 'd', container: null },
+  { id: 'notion', name: 'notion', url: 'https://notion.so', hotkey: 'n', container: null },
+  { id: 'reddit', name: 'reddit', url: 'https://reddit.com', hotkey: 'r', container: null }
+];
+
+export function normalizeLinkUrl(input) {
+  let raw = String(input ?? '').trim();
+  if (!raw) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) raw = `https://${raw}`;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (!u.hostname || !u.hostname.includes('.')) {
+    if (u.hostname !== 'localhost') return null;
+  }
+  const path = u.pathname.replace(/\/+$/, '');
+  return `${u.origin}${path}`;
+}
+
+export function suggestHotkey(name, links = [], editingId = null) {
+  const used = new Set(
+    (links || []).filter((l) => l && l.id !== editingId).map((l) => String(l.hotkey || '').toLowerCase())
+  );
+  const free = (ch) => !used.has(ch) && isAssignableHotkey(ch);
+  for (const ch of String(name ?? '').toLowerCase()) {
+    if (ch >= 'a' && ch <= 'z' && free(ch)) return ch;
+  }
+  for (const ch of 'abcdefghijklmnopqrstuvwxyz') {
+    if (free(ch)) return ch;
+  }
+  for (const ch of '0456789') {
+    if (free(ch)) return ch;
+  }
+  return '';
+}
+
+function slugify(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'link';
+}
+
+export function makeLinkId(name, links = []) {
+  const base = slugify(name);
+  const taken = new Set((links || []).map((l) => l.id));
+  if (!taken.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+// Returns { ok, errors: {name?, url?, hotkey?}, link }. Pure and shared by the
+// quick-link editor and raw JSON validation.
+export function validateLinkInput(input, allLinks = [], editingId = null) {
+  const errors = {};
+  const name = String(input?.name ?? '').trim();
+  const urlRaw = String(input?.url ?? '').trim();
+  const hotkey = String(input?.hotkey ?? '').trim().toLowerCase();
+  const container = input?.container ? String(input.container) : null;
+
+  if (!name) errors.name = 'name is required';
+  else if (name.length > 40) errors.name = 'name is too long';
+
+  const url = normalizeLinkUrl(urlRaw);
+  if (!url) errors.url = 'enter a valid http(s) url';
+
+  if (!hotkey) errors.hotkey = 'pick a hotkey';
+  else if (isReservedKey(hotkey)) errors.hotkey = `"${hotkey}" is reserved`;
+  else if (!/^[a-z0-9]$/.test(hotkey) || !isAssignableHotkey(hotkey)) {
+    errors.hotkey = 'use one letter a-z or digit 0 or 4-9';
+  } else if (allLinks.some((l) => l && l.id !== editingId && String(l.hotkey).toLowerCase() === hotkey)) {
+    errors.hotkey = `"${hotkey}" is already used`;
+  }
+
+  const ok = Object.keys(errors).length === 0;
+  if (!ok) return { ok, errors, link: null };
+
+  return {
+    ok,
+    errors,
+    link: {
+      id: editingId && allLinks.some((l) => l.id === editingId) ? editingId : makeLinkId(name, allLinks),
+      name,
+      url,
+      hotkey,
+      container
+    }
+  };
+}
+
+export function linkForHotkey(links, key) {
+  const k = String(key ?? '').toLowerCase();
+  if (!k) return null;
+  return (links || []).find((l) => l && String(l.hotkey).toLowerCase() === k) || null;
+}
+
+function prefixMatches(url, target) {
+  if (url === target) return true;
+  if (!url.startsWith(target)) return false;
+  const next = url[target.length];
+  return next === '/' || next === '?';
+}
+
+// Find an existing tab that already serves this link: same origin, and the
+// path prefix when the link has a non-root path. Current window wins, then
+// most recently accessed.
+export function findJumpTarget(link, tabs, currentWindowId = null) {
+  const target = normalizeLinkUrl(link?.url);
+  if (!target) return null;
+  const candidates = [];
+  for (const tab of tabs || []) {
+    if (!tab || !tab.url) continue;
+    const norm = normalizeUrl(tab.url);
+    if (!norm || !prefixMatches(norm, target)) continue;
+    candidates.push(tab);
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => {
+    const aw = a.windowId === currentWindowId ? 1 : 0;
+    const bw = b.windowId === currentWindowId ? 1 : 0;
+    if (aw !== bw) return bw - aw;
+    return (b.lastAccessed || 0) - (a.lastAccessed || 0);
+  });
+  return candidates[0];
+}
+
+// --- opening --------------------------------------------------------------
+
+export async function openLink(link, { forceFresh = false, background = false } = {}) {
+  if (!link || !link.url) return;
+  const cfg = getState().config || {};
+  const ctx = await currentTabContext();
+
+  if (background) {
+    try {
+      await browser.tabs.create({ url: link.url, active: false });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  const jump = !forceFresh && cfg.jumpToExisting !== false;
+  if (jump) {
+    let tabs = [];
+    try {
+      tabs = (await browser.tabs.query({})) || [];
+    } catch {
+      tabs = [];
+    }
+    const target = findJumpTarget(link, tabs, ctx.windowId);
+    if (target && target.id !== ctx.tabId) {
+      try {
+        await browser.tabs.update(target.id, { active: true });
+        if (target.windowId != null) await browser.windows.update(target.windowId, { focused: true });
+        if (ctx.tabId != null) await browser.tabs.remove(ctx.tabId);
+      } catch {
+        // The tab vanished between query and update.
+      }
+      return;
+    }
+  }
+
+  if (ctx.tabId == null) return;
+  try {
+    await browser.tabs.update(ctx.tabId, { url: link.url });
+  } catch {
+    // ignore
+  }
+}
+
+let addHandler = null;
+
+export function setAddLinkHandler(fn) {
+  addHandler = fn;
+}
+
+export function requestAddLink() {
+  if (typeof addHandler === 'function') addHandler();
+  else showToast('quick links are edited in config');
+}
+
+export async function loadLinks() {
+  const stored = await getStored('config');
+  const links = stored.config && Array.isArray(stored.config.links) ? stored.config.links : DEFAULT_LINKS;
+  const prev = getState().config || {};
+  setState({ config: { ...prev, links } });
+  writeCache({ links });
+}
+
+export function initLinks() {
+  setLinkHandler((key, opts = {}) => {
+    const link = linkForHotkey(getState().config?.links, key);
+    if (!link) return false;
+    openLink(link, { forceFresh: Boolean(opts.shift) });
+    return true;
+  });
+  loadLinks();
+}

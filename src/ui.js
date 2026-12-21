@@ -3,6 +3,7 @@ import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { restoreSlot } from './sessions.js';
 import { undoLast, sweepStale } from './tabdebt.js';
+import { openLink, requestAddLink } from './links.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -71,6 +72,7 @@ function cacheElements() {
   els.footLeft = document.getElementById('foot-left');
   els.footMid = document.getElementById('foot-mid');
   els.footRight = document.getElementById('foot-right');
+  els.links = document.getElementById('links');
 }
 
 function make(tag, className, text) {
@@ -221,6 +223,40 @@ function renderPalette(state) {
   }
 }
 
+let lastLinksSig = '';
+function renderLinks(state) {
+  if (!els.links) return;
+  const links = state.config?.links || [];
+  const sig = JSON.stringify(links.map((l) => [l.id, l.name, l.url, l.hotkey, l.container || '']));
+  if (sig === lastLinksSig) return;
+  lastLinksSig = sig;
+
+  const frag = document.createDocumentFragment();
+  for (const link of links) {
+    const btn = make('button', 'ql');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', `Open ${link.name} (${link.url}), key ${link.hotkey}`);
+    btn.title = link.url;
+    btn.append(make('span', 'ql-key', String(link.hotkey).toLowerCase()), make('span', 'ql-name', link.name));
+    btn.addEventListener('click', (event) => {
+      openLink(link, { forceFresh: event.shiftKey });
+    });
+    btn.addEventListener('auxclick', (event) => {
+      if (event.button === 1) {
+        event.preventDefault();
+        openLink(link, { background: true });
+      }
+    });
+    frag.append(btn);
+  }
+  const add = make('button', 'ql ql-add', '+ add');
+  add.type = 'button';
+  add.setAttribute('aria-label', 'Add a quick link');
+  add.addEventListener('click', () => requestAddLink());
+  frag.append(add);
+  els.links.replaceChildren(frag);
+}
+
 let lastFootSig = '';
 function renderFooter(state) {
   if (!els.footLeft) return;
@@ -313,6 +349,7 @@ function render(state) {
   if (els.promptKeycap) els.promptKeycap.textContent = state.focus === 'insert' ? '\u23ce' : '/';
   renderPalette(state);
   renderContinue(state);
+  renderLinks(state);
   renderFooter(state);
   renderToast(state);
 }
