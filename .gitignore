@@ -1,0 +1,7 @@
+test/
+README.md
+package.json
+package-lock.json
+node_modules/
+web-ext-artifacts/
+.DS_Store

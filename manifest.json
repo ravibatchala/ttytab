@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "newtab",
+  "version": "1.0.0",
+  "description": "A calm, keyboard-first new tab: restore closed windows, sweep stale tabs and jump to what you need. Everything stays local.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "newtab@ravibatchala.dev",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  },
+  "chrome_url_overrides": {
+    "newtab": "newtab/newtab.html"
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "permissions": [
+    "tabs",
+    "sessions",
+    "topSites",
+    "bookmarks",
+    "history",
+    "storage",
+    "search",
+    "contextualIdentities"
+  ],
+  "optional_permissions": ["cookies"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
