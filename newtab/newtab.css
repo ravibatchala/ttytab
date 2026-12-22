@@ -615,6 +615,26 @@ body {
   color: var(--text);
 }
 
+.drawer-head-actions {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.drawer-mode {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.drawer-mode:hover {
+  color: var(--text);
+}
+
 .drawer-group + .drawer-group {
   margin-top: 12px;
 }
@@ -628,7 +648,8 @@ body {
 .drawer-item {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   padding: 3px 0;
 }
 
@@ -670,6 +691,66 @@ body {
 
 .drawer-remove:hover {
   color: var(--accent);
+}
+
+.drawer-static {
+  cursor: default;
+}
+
+.drawer-open.drawer-static:hover {
+  color: var(--text);
+}
+
+.drawer-sub.is-due {
+  color: var(--accent);
+}
+
+.drawer-actions {
+  display: inline-flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 9px;
+  margin-left: auto;
+}
+
+.drawer-act {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.drawer-act:hover {
+  color: var(--accent);
+}
+
+/* Due banner above the drawer lists */
+.drawer-due {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 2px 0 12px;
+}
+
+.drawer-due-btn {
+  font-size: 12px;
+}
+
+.drawer-snooze {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+}
+
+.drawer-snooze-label {
+  color: var(--dim);
+  font-size: 12px;
 }
 
 .drawer-tabs {
@@ -741,6 +822,10 @@ body {
 
 .keybtn:hover {
   color: var(--text);
+}
+
+.keybtn .foot-due {
+  color: var(--dim);
 }
 
 .today-label {

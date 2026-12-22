@@ -82,6 +82,14 @@ export function setLinkHandler(fn) {
   linkHandler = fn;
 }
 
+// readlater.js registers the drawer's k/x/z handler here; it only runs while
+// keyboard focus is inside the open drawer.
+let drawerKeyHandler = null;
+
+export function setDrawerKeyHandler(fn) {
+  drawerKeyHandler = typeof fn === 'function' ? fn : null;
+}
+
 function isEditable(target) {
   if (!(target instanceof Element)) return false;
   if (target.isContentEditable) return true;
@@ -133,6 +141,7 @@ function onKeyDown(event) {
   const target = event.target instanceof Element ? event.target : null;
   const input = promptInput();
   const onPrompt = target === input;
+  const inDrawer = Boolean(state.drawerOpen && target && target.closest('#drawer'));
 
   // Ctrl+J / Ctrl+K move through the palette while typing.
   if (event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -158,7 +167,17 @@ function onKeyDown(event) {
   if (event.key === 'Escape') {
     if (state.drawerOpen) {
       event.preventDefault();
-      setState({ drawerOpen: false });
+      setState({ drawerOpen: false, drawerMode: 'active' });
+    }
+    return;
+  }
+
+  // Focus inside the read-later drawer: k/x/z act on the focused item and
+  // every global hotkey is suppressed so keys cannot act on the page behind.
+  if (inDrawer) {
+    if (drawerKeyHandler && event.key.length === 1) {
+      const handled = drawerKeyHandler(event.key.toLowerCase(), event);
+      if (handled) event.preventDefault();
     }
     return;
   }

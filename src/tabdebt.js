@@ -265,9 +265,12 @@ export async function sweepStale() {
     return 0;
   }
 
+  const now = Date.now();
   const record = {
-    id: `swept-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    createdAt: Date.now(),
+    id: `swept-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: now,
+    savedAt: now,
+    lastTouchedAt: now,
     tabs: stale.map((t) => ({
       url: t.url,
       title: t.title || '',
@@ -352,7 +355,7 @@ export function initTabDebtKeys() {
     id: 'undo',
     key: 'u',
     display: 'u',
-    label: 'Undo the last sweep or duplicate close',
+    label: 'Undo the last sweep, duplicate close or read-later drop',
     group: 'Tabs',
     mode: 'normal',
     run: () => undoLast()

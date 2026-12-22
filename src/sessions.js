@@ -4,6 +4,7 @@
 import { getState, setState } from './state.js';
 import { registerKey } from './keys.js';
 import { getStored, setStored, writeCache } from './storage.js';
+import { formatWake, reviewDaysFor } from './readlater-core.js';
 
 const DAY = 86400000;
 
@@ -68,16 +69,23 @@ export function pruneSwept(list, now = Date.now(), max = 20, retentionDays = 30)
     .filter((s) => s.createdAt >= cutoff)
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, Math.max(1, max))
-    .map((s) => ({
-      id: s.id,
-      createdAt: s.createdAt,
-      tabs: s.tabs.map((t) => ({
-        url: String(t.url || ''),
-        title: String(t.title || ''),
-        favIconUrl: t.favIconUrl || undefined,
-        cookieStoreId: t.cookieStoreId || undefined
-      }))
-    }));
+    .map((s) => {
+      const out = {
+        id: s.id,
+        createdAt: s.createdAt,
+        tabs: s.tabs.map((t) => ({
+          url: String(t.url || ''),
+          title: String(t.title || ''),
+          favIconUrl: t.favIconUrl || undefined,
+          cookieStoreId: t.cookieStoreId || undefined
+        }))
+      };
+      // Read-later lifecycle fields (added in v2) survive pruning.
+      for (const key of ['savedAt', 'lastTouchedAt', 'snoozedUntil']) {
+        if (Number.isFinite(s[key]) && s[key] > 0) out[key] = s[key];
+      }
+      return out;
+    });
 }
 
 function sanitizeTabs(tabs) {
@@ -103,6 +111,25 @@ function decorateSlot(candidate, now) {
       meta: `${n} tabs \u00b7 swept ${rel}`,
       minor: `swept \u00b7 ${n} stale tabs \u00b7 ${rel}`,
       action: 'restore'
+    };
+  }
+  if (candidate.kind === 'snoozed') {
+    const wake = formatWake(candidate.until, now);
+    const isSwept = candidate.sourceKind === 'swept';
+    const base = isSwept ? `${n} stale ${n === 1 ? 'tab' : 'tabs'}` : slotTitle(tabs);
+    const title = `snoozed \u00b7 ${base}`;
+    const minor = isSwept ? `${title} \u00b7 until ${wake}` : `${truncateTitle(title)} \u00b7 until ${wake}`;
+    return {
+      kind: 'snoozed',
+      id: candidate.id,
+      sourceKind: candidate.sourceKind,
+      time: candidate.time,
+      until: candidate.until,
+      tabs,
+      title,
+      meta: `snoozed until ${wake}`,
+      minor,
+      action: isSwept ? 'restore' : 'open'
     };
   }
   const title = slotTitle(tabs);
@@ -153,7 +180,31 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     if (!s || !Array.isArray(s.tabs)) continue;
     const tabs = withoutOwnPages(s.tabs, extensionUrl);
     if (!tabs.length) continue;
+    // A snooze marker in the past means the snooze is due: the item wakes up
+    // and shows here as a "snoozed · …" reminder until it is opened or kept.
+    // While the snooze is still in the future the session stays hidden.
+    const until = Number.isFinite(s.snoozedUntil) ? s.snoozedUntil : 0;
+    if (until > 0) {
+      if (until <= now) {
+        candidates.push({ kind: 'snoozed', sourceKind: 'swept', id: s.id, tabs, time: until, until });
+      }
+      continue;
+    }
     candidates.push({ kind: 'swept', id: s.id, tabs, time: s.createdAt || 0 });
+  }
+  // Saved pages wake up the same way once their snooze time has passed.
+  for (const page of Array.isArray(options.savedPages) ? options.savedPages : []) {
+    if (!page || typeof page.url !== 'string' || !page.url) continue;
+    const until = Number.isFinite(page.snoozedUntil) ? page.snoozedUntil : 0;
+    if (!(until > 0 && until <= now)) continue;
+    candidates.push({
+      kind: 'snoozed',
+      sourceKind: 'page',
+      id: page.id,
+      tabs: [{ url: page.url, title: page.title || page.url }],
+      time: until,
+      until
+    });
   }
 
   candidates.sort((a, b) => b.time - a.time);
@@ -184,7 +235,12 @@ export async function refreshContinue() {
     recent = [];
   }
   const swept = await loadSwept();
-  const slots = buildContinue(recent, swept, Date.now(), 3, { extensionUrl: runtimeNewTabUrl() });
+  const st = getState();
+  const slots = buildContinue(recent, swept, Date.now(), 3, {
+    extensionUrl: runtimeNewTabUrl(),
+    savedPages: Array.isArray(st.savedPages) ? st.savedPages : [],
+    reviewDays: reviewDaysFor(st.config)
+  });
   setState({ continueSlots: slots, swept });
   // Only the display fields are cached; tab lists stay in storage.local.
   writeCache({
@@ -192,6 +248,7 @@ export async function refreshContinue() {
       kind: s.kind,
       id: s.id,
       sessionId: s.sessionId,
+      sourceKind: s.sourceKind,
       title: s.title,
       meta: s.meta,
       minor: s.minor,
@@ -216,7 +273,7 @@ function restoredContainer(cookieStoreId) {
   }
 }
 
-async function restoreSwept(id) {
+export async function restoreSwept(id, { keepRecord = false } = {}) {
   const stored = await getStored('swept');
   const list = Array.isArray(stored.swept) ? stored.swept : [];
   const record = list.find((s) => s && s.id === id);
@@ -243,13 +300,36 @@ async function restoreSwept(id) {
       // Skip tabs that can no longer be opened.
     }
   }
-  await setStored({ swept: list.filter((s) => s && s.id !== id) });
+  // keepAfterOpening keeps the read-later record for another review period;
+  // the default drops it from the swept list once the tabs are back.
+  if (!keepRecord) {
+    await setStored({ swept: list.filter((s) => s && s.id !== id) });
+  }
   await refreshContinue();
+}
+
+// readlater.js plugs in here to wake and open/restore a snoozed Continue card
+// without sessions.js importing the read-later module.
+let snoozedRestorer = null;
+
+export function setSnoozedRestorer(fn) {
+  snoozedRestorer = typeof fn === 'function' ? fn : null;
 }
 
 export async function restoreSlot(index) {
   const slot = getState().continueSlots[index];
   if (!slot) return;
+  if (slot.kind === 'snoozed') {
+    if (snoozedRestorer) {
+      try {
+        await snoozedRestorer(slot);
+      } catch {
+        // Item vanished or storage hiccup: refresh below.
+      }
+    }
+    await refreshContinue();
+    return;
+  }
   if (slot.kind === 'closed') {
     if (!slot.sessionId) return; // painted from cache, not hydrated yet
     try {

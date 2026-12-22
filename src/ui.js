@@ -8,11 +8,23 @@ import { openLink, requestAddLink, quickLinkParts } from './links.js';
 import { registerKey, openKeysOverlay } from './keys.js';
 import { getStored, setStored, writeCache } from './storage.js';
 import {
-  readLaterCount,
+  readLaterSummary,
   toggleDrawer,
-  removeSavedPage,
-  removeSweptSession,
-  openSavedPage
+  removeArchived,
+  keepReadLater,
+  dropReadLater,
+  keepDueItems,
+  dropDueItems,
+  snoozeReadLater,
+  touchReadLater,
+  openReadLaterItem,
+  openSweptTab,
+  snoozePresets,
+  formatWake,
+  readLaterStatus,
+  isActivelySnoozed,
+  dueReadLaterItems,
+  reviewDaysFor
 } from './readlater.js';
 import { containerClassFor } from './containers.js';
 import { APP_NAME } from './brand.js';
@@ -384,8 +396,10 @@ let lastFootSig = '';
 function renderFooter(state) {
   if (!els.footLeft) return;
   const c = state.counts || { tabs: 0, stale: 0, dupes: 0 };
-  const readLater = readLaterCount(state);
-  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, state.today, state.todayEditing, readLater]);
+  const readLaterInfo = readLaterSummary(state);
+  const readLater = readLaterInfo.count;
+  const due = readLaterInfo.due;
+  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, state.today, state.todayEditing, readLater, due]);
   if (sig === lastFootSig) return;
   lastFootSig = sig;
 
@@ -438,8 +452,10 @@ function renderFooter(state) {
 
     const readBtn = make('button', 'keybtn');
     readBtn.type = 'button';
-    readBtn.setAttribute('aria-label', `Toggle read later, key l, ${readLater} items`);
+    readBtn.setAttribute('aria-label', `Toggle read later, key l, ${readLater} items${due ? `, ${due} due` : ''}`);
     readBtn.append(keycap('l'), document.createTextNode(`read later (${readLater})`));
+    // The due suffix is dim and only appears while something is due.
+    if (due > 0) readBtn.append(make('span', 'foot-due', ` \u00b7 ${due} due`));
     readBtn.addEventListener('click', () => toggleDrawer());
     right.append(readBtn);
 
@@ -466,30 +482,159 @@ function renderFooter(state) {
 let drawerSig = '';
 const expandedSwept = new Set();
 
+function drawerStatusLine(kind, item, now, reviewDays) {
+  const st = readLaterStatus(item, now, reviewDays);
+  if (st.status === 'snoozed') return { status: st.status, text: `snoozed \u00b7 until ${formatWake(st.until, now)}`, cls: 'drawer-sub is-snoozed' };
+  if (st.status === 'due') return { status: st.status, text: 'due \u00b7 review', cls: 'drawer-sub is-due' };
+  const saved = kind === 'page' ? relativeTime(item.savedAt, now) : '';
+  return { status: 'fresh', text: saved, cls: 'drawer-sub' };
+}
+
+function itemActionButton(text, cls, label, onClick, title) {
+  const b = make('button', cls, text);
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  if (title) b.title = title;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+// Due items get keep and drop; fresh items only need a way to drop. Every
+// item also offers the three local-time snooze presets.
+function appendLifecycleActions(row, kind, item, status, now) {
+  const titleText = kind === 'page' ? item.title || item.url : `swept session ${item.id}`;
+  const actions = make('div', 'drawer-actions');
+  if (status === 'due') {
+    actions.append(
+      itemActionButton('keep', 'drawer-act drawer-keep', `Keep ${titleText}, key k`, () => keepReadLater(kind, item.id), 'keep for another review period (k)'),
+      itemActionButton('drop', 'drawer-remove', `Drop ${titleText} from read later, key x`, () => dropReadLater(kind, item.id), 'drop with undo (x)')
+    );
+  } else {
+    actions.append(
+      itemActionButton('remove', 'drawer-remove', `Drop ${titleText} from read later`, () => dropReadLater(kind, item.id), 'drop from read later')
+    );
+  }
+  const snooze = make('span', 'drawer-snooze');
+  snooze.append(make('span', 'drawer-snooze-label', 'snooze'));
+  for (const preset of snoozePresets(now)) {
+    const isDefault = preset.id === 'tomorrow';
+    snooze.append(
+      itemActionButton(
+        preset.label,
+        'drawer-act drawer-snooze',
+        `Snooze ${titleText} until ${preset.label}${isDefault ? ', key z' : ''}`,
+        () => snoozeReadLater(kind, item.id, preset.id),
+        `snooze until ${preset.label}${isDefault ? ' (z)' : ''}`
+      )
+    );
+  }
+  actions.append(snooze);
+  row.append(actions);
+}
+
 function renderDrawer(state) {
   if (!els.drawer) return;
   els.drawer.hidden = !state.drawerOpen;
   if (!state.drawerOpen) return;
 
-  const swept = state.swept || [];
-  const saved = state.savedPages || [];
+  const archive = state.readArchive || [];
+  const mode = state.drawerMode === 'archive' ? 'archive' : 'active';
+  const now = Date.now();
+  // Snoozed items leave the drawer until their snooze time comes due.
+  const swept = (state.swept || []).filter((s) => !isActivelySnoozed(s, now));
+  const saved = (state.savedPages || []).filter((p) => !isActivelySnoozed(p, now));
   const sig = JSON.stringify([
-    swept.map((s) => [s.id, s.createdAt, s.tabs.length]),
-    saved.map((p) => [p.id, p.url, p.title]),
-    [...expandedSwept]
+    mode,
+    (state.swept || []).map((s) => [s.id, s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
+    (state.savedPages || []).map((p) => [p.id, p.url, p.title, p.savedAt, p.lastTouchedAt, p.snoozedUntil]),
+    archive.map((a) => [a.id, a.kind, a.archivedAt, a.url || '', a.tabs ? a.tabs.length : 0]),
+    [...expandedSwept],
+    reviewDaysFor(state.config),
+    Math.floor(now / 60000)
   ]);
   if (sig === drawerSig) return;
   drawerSig = sig;
 
   const frag = document.createDocumentFragment();
   const head = make('div', 'drawer-head');
-  head.append(make('h2', 'drawer-title', 'read later'));
+  head.append(make('h2', 'drawer-title', mode === 'archive' ? 'read later \u00b7 archive' : 'read later'));
+  const headActions = make('div', 'drawer-head-actions');
+  if (mode === 'archive') {
+    const back = make('button', 'drawer-mode', 'back');
+    back.type = 'button';
+    back.setAttribute('aria-label', 'Back to read later');
+    back.addEventListener('click', () => {
+      setState({ drawerMode: 'active' });
+    });
+    headActions.append(back);
+  } else if (archive.length) {
+    const arch = make('button', 'drawer-mode', `archive (${archive.length})`);
+    arch.type = 'button';
+    arch.setAttribute('aria-label', `Show read later archive, ${archive.length} items`);
+    arch.addEventListener('click', () => {
+      setState({ drawerMode: 'archive' });
+    });
+    headActions.append(arch);
+  }
   const close = make('button', 'drawer-close', 'esc');
   close.type = 'button';
   close.setAttribute('aria-label', 'Close read later');
   close.addEventListener('click', () => toggleDrawer(false));
-  head.append(close);
+  headActions.append(close);
+  head.append(headActions);
   frag.append(head);
+
+  if (mode === 'archive') {
+    if (!archive.length) {
+      frag.append(make('p', 'empty-line', 'archive is empty'));
+      els.drawer.replaceChildren(frag);
+      return;
+    }
+    const group = make('section', 'drawer-group');
+    group.append(make('h3', 'drawer-group-title', 'archived'));
+    for (const entry of archive) {
+      const isSwept = entry.kind === 'swept';
+      const n = isSwept && Array.isArray(entry.tabs) ? entry.tabs.length : 0;
+      const label = isSwept ? `swept \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}` : entry.title || entry.url;
+      const row = make('div', 'drawer-item drawer-archived');
+      row.dataset.itemKind = 'archive';
+      row.dataset.itemId = entry.id;
+      const name = make('span', 'drawer-open drawer-static', label);
+      name.title = isSwept ? `${n} tabs from a swept session` : entry.url;
+      const sub = make('span', 'drawer-sub', `archived ${relativeTime(entry.archivedAt, now)}`);
+      const remove = make('button', 'drawer-remove', 'remove');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Remove ${label} from the archive`);
+      remove.addEventListener('click', () => removeArchived(entry.id));
+      row.append(name, sub, remove);
+      group.append(row);
+    }
+    frag.append(group);
+    els.drawer.replaceChildren(frag);
+    return;
+  }
+
+  const reviewDays = reviewDaysFor(state.config);
+  const due = dueReadLaterItems(state.savedPages || [], state.swept || [], now, reviewDays);
+  const dueBlock = make('div', 'drawer-due');
+  if (due.length) {
+    const n = due.length;
+    dueBlock.append(
+      make('span', 'drawer-sub drawer-due-line', `${n} ${n === 1 ? 'item is' : 'items are'} older than ${reviewDays} days`)
+    );
+    const keepAll = make('button', 'drawer-act drawer-due-btn', `keep ${reviewDays} more days`);
+    keepAll.type = 'button';
+    keepAll.setAttribute('aria-label', `Keep due items for ${reviewDays} more days`);
+    keepAll.addEventListener('click', () => keepDueItems());
+    const dropAll = make('button', 'drawer-act drawer-due-btn', 'drop due items');
+    dropAll.type = 'button';
+    dropAll.setAttribute('aria-label', 'Drop all due items, undo with u');
+    dropAll.addEventListener('click', () => dropDueItems());
+    dueBlock.append(keepAll, dropAll);
+  } else {
+    dueBlock.append(make('span', 'drawer-sub drawer-due-none', 'nothing due'));
+  }
+  frag.append(dueBlock);
 
   if (!swept.length && !saved.length) {
     frag.append(make('p', 'empty-line', 'nothing saved yet'));
@@ -502,24 +647,30 @@ function renderDrawer(state) {
     group.append(make('h3', 'drawer-group-title', 'swept sessions'));
     for (const session of swept) {
       const n = session.tabs.length;
-      const label = `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt)}`;
+      const lifecycle = drawerStatusLine('swept', session, now, reviewDays);
+      const label = `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)}`;
       const expanded = expandedSwept.has(session.id);
 
       const row = make('div', 'drawer-item');
+      row.dataset.itemKind = 'swept';
+      row.dataset.itemId = session.id;
       const open = make('button', 'drawer-open', label);
       open.type = 'button';
       open.setAttribute('aria-expanded', expanded ? 'true' : 'false');
       open.addEventListener('click', () => {
-        if (expandedSwept.has(session.id)) expandedSwept.delete(session.id);
-        else expandedSwept.add(session.id);
+        if (expandedSwept.has(session.id)) {
+          expandedSwept.delete(session.id);
+        } else {
+          expandedSwept.add(session.id);
+          // Expanding counts as touching the session, so its review timer restarts.
+          touchReadLater('swept', session.id);
+        }
         drawerSig = '';
-        renderDrawer(state);
+        renderDrawer(getState());
       });
-      const remove = make('button', 'drawer-remove', 'remove');
-      remove.type = 'button';
-      remove.setAttribute('aria-label', `Remove ${label} from read later`);
-      remove.addEventListener('click', () => removeSweptSession(session.id));
-      row.append(open, remove);
+      row.append(open);
+      if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
+      appendLifecycleActions(row, 'swept', session, lifecycle.status, now);
       group.append(row);
 
       if (expanded && n > 0) {
@@ -530,7 +681,7 @@ function renderDrawer(state) {
           const tabBtn = make('button', 'drawer-open', tab.title || tab.url);
           tabBtn.type = 'button';
           tabBtn.title = tab.url;
-          tabBtn.addEventListener('click', () => openSavedPage(tab.url));
+          tabBtn.addEventListener('click', () => openSweptTab(session.id, tab.url));
           li.append(tabBtn);
           list.append(li);
         }
@@ -546,17 +697,17 @@ function renderDrawer(state) {
     const group = make('section', 'drawer-group');
     group.append(make('h3', 'drawer-group-title', 'saved pages'));
     for (const page of saved) {
+      const lifecycle = drawerStatusLine('page', page, now, reviewDays);
       const row = make('div', 'drawer-item');
+      row.dataset.itemKind = 'page';
+      row.dataset.itemId = page.id;
       const open = make('button', 'drawer-open', page.title || page.url);
       open.type = 'button';
       open.title = page.url;
-      open.addEventListener('click', () => openSavedPage(page.url));
-      const sub = make('span', 'drawer-sub', relativeTime(page.savedAt));
-      const remove = make('button', 'drawer-remove', 'remove');
-      remove.type = 'button';
-      remove.setAttribute('aria-label', `Remove ${page.title || page.url} from read later`);
-      remove.addEventListener('click', () => removeSavedPage(page.id));
-      row.append(open, sub, remove);
+      open.addEventListener('click', () => openReadLaterItem('page', page.id));
+      row.append(open);
+      if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
+      appendLifecycleActions(row, 'page', page, lifecycle.status, now);
       group.append(row);
     }
     frag.append(group);

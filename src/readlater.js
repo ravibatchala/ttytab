@@ -1,45 +1,241 @@
-// Read later: the drawer combines swept-tab sessions and saved pages.
+// Read later: saved pages and swept sessions with review dates, snoozing and
+// an archive. Pure lifecycle rules live in readlater-core.js; this module
+// owns storage, actions, the drawer key handler and the slash commands.
 
-import { getState, setState, showToast } from './state.js';
-import { registerKey } from './keys.js';
-import { registerCommand, openUrl } from './palette.js';
+import { getState, setState, showToast, subscribe } from './state.js';
+import { registerKey, setDrawerKeyHandler } from './keys.js';
+import { registerCommand } from './palette.js';
 import { getStored, setStored } from './storage.js';
 import { normalizeLinkUrl } from './links.js';
-import { normalizeUrl } from './tabdebt.js';
-import { refreshContinue } from './sessions.js';
+import { normalizeUrl, armUndo } from './tabdebt.js';
+import { refreshContinue, restoreSwept, setSnoozedRestorer } from './sessions.js';
+import {
+  reviewDaysFor,
+  summarizeReadLater,
+  dueReadLaterItems,
+  partitionReadLater,
+  keepReadLaterItem,
+  touchReadLaterItem,
+  snoozeReadLaterItem,
+  dropReadLaterItem,
+  snoozePresets
+} from './readlater-core.js';
+
+export {
+  DAY,
+  DEFAULT_REVIEW_DAYS,
+  reviewDaysFor,
+  partitionReadLater,
+  readLaterStatus,
+  isActivelySnoozed,
+  isSnoozeDue,
+  dueReadLaterItems,
+  summarizeReadLater,
+  snoozePresets,
+  snoozeUntil,
+  formatWake
+} from './readlater-core.js';
+
+const UNDO_MS = 10000;
 
 export function sweptTabCount(swept = []) {
-  return swept.reduce((n, s) => n + (Array.isArray(s.tabs) ? s.tabs.length : 0), 0);
+  return (Array.isArray(swept) ? swept : []).reduce(
+    (n, s) => n + (Array.isArray(s?.tabs) ? s.tabs.length : 0),
+    0
+  );
 }
 
-export function readLaterCount(state) {
-  return sweptTabCount(state.swept || []) + (state.savedPages || []).length;
+// Footer count and due count, evaluated at render time.
+export function readLaterSummary(state, now = Date.now()) {
+  return summarizeReadLater(
+    state?.savedPages || [],
+    state?.swept || [],
+    now,
+    reviewDaysFor(state?.config)
+  );
 }
 
-export function toggleDrawer(open) {
-  const next = open == null ? !getState().drawerOpen : Boolean(open);
-  if (next !== getState().drawerOpen) setState({ drawerOpen: next });
+export function readLaterCount(state, now = Date.now()) {
+  return readLaterSummary(state, now).count;
 }
 
-export async function loadSavedPages() {
-  const stored = await getStored('savedPages');
-  const list = Array.isArray(stored.savedPages)
-    ? stored.savedPages.filter((p) => p && typeof p.url === 'string' && typeof p.id === 'string')
-    : [];
-  setState({ savedPages: list });
+async function readLaterEpoch() {
+  const stored = await getStored('readLaterEpoch');
+  if (Number.isFinite(stored.readLaterEpoch) && stored.readLaterEpoch > 0) return stored.readLaterEpoch;
+  const epoch = Date.now();
+  await setStored({ readLaterEpoch: epoch });
+  return epoch;
 }
 
-export async function removeSavedPage(id) {
-  const savedPages = (getState().savedPages || []).filter((p) => p.id !== id);
-  await setStored({ savedPages });
-  setState({ savedPages });
-}
-
-export async function removeSweptSession(id) {
-  const stored = await getStored('swept');
-  const list = Array.isArray(stored.swept) ? stored.swept : [];
-  await setStored({ swept: list.filter((s) => s && s.id !== id) });
+// Load both lists, add lifecycle timestamps to v1 records, move anything past
+// twice the review period into the archive and repaint Continue. Nothing is
+// deleted here; records only ever move to the archive list.
+export async function refreshReadLater(now = Date.now()) {
+  const reviewDays = reviewDaysFor(getState().config);
+  const epoch = await readLaterEpoch();
+  const stored = await getStored(['savedPages', 'swept', 'readArchive']);
+  const st = getState();
+  const rawPages = Array.isArray(stored.savedPages) ? stored.savedPages : st.savedPages || [];
+  const rawSwept = Array.isArray(stored.swept) ? stored.swept : st.swept || [];
+  const rawArchive = Array.isArray(stored.readArchive) ? stored.readArchive : st.readArchive || [];
+  const part = partitionReadLater(rawPages, rawSwept, {
+    now,
+    reviewDays,
+    fallbackTime: epoch,
+    archive: rawArchive
+  });
+  if (part.changed) {
+    await setStored({ savedPages: part.savedPages, swept: part.swept, readArchive: part.archive });
+  }
+  setState({ savedPages: part.savedPages, swept: part.swept, readArchive: part.archive });
   await refreshContinue();
+  return part;
+}
+
+function findLifecycleItem(kind, id) {
+  const st = getState();
+  if (kind === 'page') {
+    const item = (st.savedPages || []).find((p) => p && p.id === id);
+    return item || null;
+  }
+  if (kind === 'swept') {
+    const item = (st.swept || []).find((s) => s && s.id === id);
+    return item || null;
+  }
+  return null;
+}
+
+async function persistLists(savedPages, swept) {
+  await setStored({ savedPages, swept });
+  setState({ savedPages, swept });
+  await refreshContinue();
+}
+
+function restoreFocus(kind, id) {
+  const st = getState();
+  if (st.drawerOpen && st.drawerMode !== 'archive') focusDrawerControl(kind, id);
+}
+
+// Keep: accept the item for another review period (clears any active snooze).
+export async function keepReadLater(kind, id, { silent = false } = {}) {
+  const st = getState();
+  const res = keepReadLaterItem(st.savedPages || [], st.swept || [], kind, id, Date.now());
+  if (!res.changed) return false;
+  await persistLists(res.savedPages, res.swept);
+  if (!silent) showToast('kept \u00b7 review timer reset');
+  return true;
+}
+
+export async function keepDueItems() {
+  const st = getState();
+  const now = Date.now();
+  const due = dueReadLaterItems(
+    st.savedPages || [],
+    st.swept || [],
+    now,
+    reviewDaysFor(st.config)
+  );
+  if (!due.length) {
+    showToast('nothing due');
+    return 0;
+  }
+  let savedPages = st.savedPages || [];
+  let swept = st.swept || [];
+  for (const rec of due) {
+    const res = keepReadLaterItem(savedPages, swept, rec.kind, rec.id, now);
+    savedPages = res.savedPages;
+    swept = res.swept;
+  }
+  await persistLists(savedPages, swept);
+  showToast(`kept ${due.length} ${due.length === 1 ? 'item' : 'items'}`);
+  return due.length;
+}
+
+// Expanding a swept session or opening an item counts as touching it.
+export async function touchReadLater(kind, id) {
+  const st = getState();
+  const res = touchReadLaterItem(st.savedPages || [], st.swept || [], kind, id, Date.now());
+  if (!res.changed) return false;
+  await persistLists(res.savedPages, res.swept);
+  return true;
+}
+
+export async function snoozeReadLater(kind, id, presetId = 'tomorrow') {
+  const item = findLifecycleItem(kind, id);
+  if (!item) return null;
+  const now = Date.now();
+  const presets = snoozePresets(now);
+  const preset = presets.find((p) => p.id === presetId) || presets[0];
+  const st = getState();
+  const res = snoozeReadLaterItem(st.savedPages || [], st.swept || [], kind, id, preset.until, now);
+  if (!res.changed) return null;
+  await persistLists(res.savedPages, res.swept);
+  showToast(`snoozed until ${preset.label}`);
+  return preset.until;
+}
+
+// Drop with the shared 10-second undo toast on `u`.
+export async function dropReadLater(kind, id) {
+  const st = getState();
+  const prevPages = st.savedPages || [];
+  const prevSwept = st.swept || [];
+  const res = dropReadLaterItem(prevPages, prevSwept, kind, id);
+  if (!res.changed) return false;
+  await persistLists(res.savedPages, res.swept);
+  armUndo(async () => {
+    await setStored({ savedPages: prevPages, swept: prevSwept });
+    setState({ savedPages: prevPages, swept: prevSwept });
+    await refreshContinue();
+    restoreFocus(kind, id);
+  });
+  showToast('dropped from read later', { undo: true, duration: UNDO_MS });
+  return true;
+}
+
+export async function dropDueItems() {
+  const st = getState();
+  const now = Date.now();
+  const due = dueReadLaterItems(
+    st.savedPages || [],
+    st.swept || [],
+    now,
+    reviewDaysFor(st.config)
+  );
+  if (!due.length) {
+    showToast('nothing due');
+    return 0;
+  }
+  const prevPages = st.savedPages || [];
+  const prevSwept = st.swept || [];
+  let savedPages = prevPages;
+  let swept = prevSwept;
+  for (const rec of due) {
+    const res = dropReadLaterItem(savedPages, swept, rec.kind, rec.id);
+    savedPages = res.savedPages;
+    swept = res.swept;
+  }
+  await persistLists(savedPages, swept);
+  armUndo(async () => {
+    await setStored({ savedPages: prevPages, swept: prevSwept });
+    setState({ savedPages: prevPages, swept: prevSwept });
+    await refreshContinue();
+    restoreFocus();
+  });
+  showToast(`dropped ${due.length} ${due.length === 1 ? 'item' : 'items'}`, {
+    undo: true,
+    duration: UNDO_MS
+  });
+  return due.length;
+}
+
+export async function removeArchived(id) {
+  const prev = getState().readArchive || [];
+  const next = prev.filter((entry) => entry && entry.id !== id);
+  if (next.length === prev.length) return false;
+  await setStored({ readArchive: next });
+  setState({ readArchive: next });
+  showToast('removed from archive');
+  return true;
 }
 
 export async function addSavedPage(url, title) {
@@ -53,15 +249,18 @@ export async function addSavedPage(url, title) {
     showToast('already in read later');
     return existing;
   }
+  const now = Date.now();
   const page = {
-    id: `read-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    id: `read-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
     url: clean,
     title: String(title || clean).slice(0, 200),
-    savedAt: Date.now()
+    savedAt: now,
+    lastTouchedAt: now
   };
   const savedPages = [page, ...(getState().savedPages || [])];
   await setStored({ savedPages });
   setState({ savedPages });
+  await refreshContinue();
   showToast('saved to read later');
   return page;
 }
@@ -85,8 +284,172 @@ export async function saveFromInput(arg) {
   return addSavedPage(clean, title);
 }
 
-export async function openSavedPage(url) {
-  await openUrl(url);
+// Opening a read-later item removes it with an undo toast by default. With
+// keepAfterOpening on, the item stays and its timer resets instead. Either way
+// the opened record counts as touched, including the copy restored by undo.
+// The page opens in a new tab so the new-tab page (and its undo toast) stays.
+async function openItemTab(url) {
+  if (!url) return;
+  try {
+    await browser.tabs.create({ url, active: true });
+  } catch {
+    // ignore
+  }
+}
+
+async function openRevealedItem(kind, id, targetUrl) {
+  const st = getState();
+  const item = findLifecycleItem(kind, id);
+  if (!item) return false;
+  const now = Date.now();
+  const keep = st.config?.keepAfterOpening === true;
+  if (!keep) {
+    const prevPages = st.savedPages || [];
+    const prevSwept = st.swept || [];
+    const res = dropReadLaterItem(prevPages, prevSwept, kind, id);
+    if (res.changed) {
+      const restored = keepReadLaterItem(prevPages, prevSwept, kind, id, now);
+      await persistLists(res.savedPages, res.swept);
+      armUndo(async () => {
+        await setStored({ savedPages: restored.savedPages, swept: restored.swept });
+        setState({ savedPages: restored.savedPages, swept: restored.swept });
+        await refreshContinue();
+        restoreFocus(kind, id);
+      });
+      showToast('opened \u00b7 removed from read later', { undo: true, duration: UNDO_MS });
+    }
+  } else {
+    const res = keepReadLaterItem(st.savedPages || [], st.swept || [], kind, id, now);
+    if (res.changed) await persistLists(res.savedPages, res.swept);
+  }
+  if (targetUrl) await openItemTab(targetUrl);
+  return true;
+}
+
+export async function openReadLaterItem(kind, id) {
+  const item = findLifecycleItem(kind, id);
+  if (!item) return false;
+  return openRevealedItem(kind, id, item.url);
+}
+
+export async function openSweptTab(sessionId, url) {
+  const item = findLifecycleItem('swept', sessionId);
+  if (!item) return false;
+  return openRevealedItem('swept', sessionId, url);
+}
+
+// Continue's snoozed card: open/restore the item and settle its read-later
+// record exactly like opening it from the drawer.
+async function restoreSnoozed(slot) {
+  const kind = slot.sourceKind === 'swept' ? 'swept' : 'page';
+  const item = findLifecycleItem(kind, slot.id);
+  if (!item) return false;
+  if (kind === 'page') return openRevealedItem('page', slot.id, item.url);
+
+  const st = getState();
+  const now = Date.now();
+  const keep = st.config?.keepAfterOpening === true;
+  const prevPages = st.savedPages || [];
+  const prevSwept = st.swept || [];
+  if (keep) {
+    const res = keepReadLaterItem(prevPages, prevSwept, 'swept', slot.id, now);
+    if (res.changed) await persistLists(res.savedPages, res.swept);
+    await restoreSwept(slot.id, { keepRecord: true });
+    return true;
+  }
+  const restored = keepReadLaterItem(prevPages, prevSwept, 'swept', slot.id, now);
+  await restoreSwept(slot.id);
+  armUndo(async () => {
+    await setStored({ savedPages: restored.savedPages, swept: restored.swept });
+    setState({ savedPages: restored.savedPages, swept: restored.swept });
+    await refreshContinue();
+    restoreFocus('swept', slot.id);
+  });
+  showToast('opened \u00b7 removed from read later', { undo: true, duration: UNDO_MS });
+  return true;
+}
+
+// --- drawer glue ------------------------------------------------------------
+
+function focusedDrawerItem() {
+  const el = document.activeElement;
+  const row = el instanceof Element ? el.closest('#drawer [data-item-kind][data-item-id]') : null;
+  if (!row) return null;
+  const kind = row.dataset.itemKind;
+  const id = row.dataset.itemId;
+  if ((kind !== 'page' && kind !== 'swept') || !id) return null;
+  return { kind, id };
+}
+
+function focusDrawerControl(kind = null, id = null) {
+  const drawer = document.getElementById('drawer');
+  if (!drawer || drawer.hidden) return false;
+  let root = drawer;
+  if (kind && id) {
+    const match = [...drawer.querySelectorAll('.drawer-item')].find(
+      (r) => r.dataset.itemKind === kind && r.dataset.itemId === id
+    );
+    if (match) root = match;
+  }
+  const btn = root.querySelector(
+    'button.drawer-due-btn, button.drawer-open, button.drawer-act, button.drawer-remove, button.drawer-mode, button.drawer-close'
+  );
+  if (btn) {
+    btn.focus();
+    return true;
+  }
+  return false;
+}
+
+export function toggleDrawer(open, opts = {}) {
+  const next = open == null ? !getState().drawerOpen : Boolean(open);
+  if (!next) {
+    if (getState().drawerOpen) setState({ drawerOpen: false, drawerMode: 'active' });
+    return Promise.resolve(false);
+  }
+  const mode = opts.mode === 'archive' ? 'archive' : 'active';
+  setState({ drawerOpen: true, drawerMode: mode });
+  return refreshReadLater().then(() => {
+    focusDrawerControl();
+    return true;
+  });
+}
+
+export async function removeSweptSession(id) {
+  return dropReadLater('swept', id);
+}
+
+export async function removeSavedPage(id) {
+  return dropReadLater('page', id);
+}
+
+function onDrawerKey(key) {
+  const focused = focusedDrawerItem();
+  if (!focused) return false;
+  let work;
+  let action;
+  if (key === 'k') {
+    work = keepReadLater(focused.kind, focused.id);
+    action = 'keep';
+  } else if (key === 'x') {
+    work = dropReadLater(focused.kind, focused.id);
+    action = 'drop';
+  } else if (key === 'z') {
+    work = snoozeReadLater(focused.kind, focused.id, 'tomorrow');
+    action = 'snooze';
+  } else {
+    return false;
+  }
+  Promise.resolve(work).then((changed) => {
+    const st = getState();
+    if (!changed || !st.drawerOpen || st.drawerMode === 'archive') return;
+    // Keep keeps focus on the same item; snooze hides it, so move focus to
+    // the next drawer control. A drop leaves focus on the page so `u` can
+    // undo the toast as a global key.
+    if (action === 'keep') focusDrawerControl(focused.kind, focused.id);
+    else if (action === 'snooze') focusDrawerControl();
+  });
+  return true;
 }
 
 export function initReadLater() {
@@ -99,15 +462,67 @@ export function initReadLater() {
     mode: 'normal',
     run: () => toggleDrawer()
   });
+  registerKey({
+    id: 'drawer-keep',
+    key: 'k',
+    display: 'k',
+    label: 'Keep the focused read-later item (resets its review timer)',
+    note: 'in the drawer',
+    group: 'Read later',
+    mode: 'drawer'
+  });
+  registerKey({
+    id: 'drawer-drop',
+    key: 'x',
+    display: 'x',
+    label: 'Drop the focused read-later item (undo with u)',
+    note: 'in the drawer',
+    group: 'Read later',
+    mode: 'drawer'
+  });
+  registerKey({
+    id: 'drawer-snooze',
+    key: 'z',
+    display: 'z',
+    label: 'Snooze the focused read-later item until tomorrow 8am',
+    note: 'in the drawer',
+    group: 'Read later',
+    mode: 'drawer'
+  });
+  registerKey({
+    id: 'cmd-read-archive',
+    display: '/read archive',
+    label: 'Open the read-later archive',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+
+  setDrawerKeyHandler(onDrawerKey);
+  setSnoozedRestorer(restoreSnoozed);
+
   registerCommand({
     name: 'read',
-    usage: '/read <url>',
-    description: 'Open read later, or save a page with /read <url>',
+    usage: '/read [url|archive]',
+    description: 'Open read later, show /read archive, or save a page with /read <url>',
     takesArg: true,
     run: async (arg) => {
-      if (arg) await saveFromInput(arg);
-      else toggleDrawer(true);
+      const a = String(arg ?? '').trim();
+      if (!a) await toggleDrawer(true);
+      else if (a.toLowerCase() === 'archive') await toggleDrawer(true, { mode: 'archive' });
+      else await saveFromInput(a);
     }
   });
-  loadSavedPages();
+
+  let lastReview = reviewDaysFor(getState().config);
+  subscribe((state) => {
+    const rd = reviewDaysFor(state.config);
+    if (rd !== lastReview) {
+      lastReview = rd;
+      refreshReadLater();
+    }
+  });
+  window.addEventListener('focus', () => {
+    if (document.hasFocus() && !getState().drawerOpen) refreshReadLater();
+  });
+  refreshReadLater();
 }

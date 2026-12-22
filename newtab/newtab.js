@@ -68,7 +68,7 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
     seed.continueSlots = cache.continueSlots.filter(
       (s) =>
         s &&
-        (s.kind === 'closed' || s.kind === 'swept') &&
+        (s.kind === 'closed' || s.kind === 'swept' || s.kind === 'snoozed') &&
         typeof s.title === 'string' &&
         typeof s.meta === 'string' &&
         typeof s.minor === 'string' &&
