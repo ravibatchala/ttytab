@@ -68,6 +68,117 @@ export function discardableTabs(tabs, options = {}) {
   return staleTabs(tabs, options).filter((t) => !t.discarded);
 }
 
+// Site grouping: exact hostname with a leading www. removed (no public-suffix
+// collapsing), http(s) tabs only, skipping pinned, active, own and already
+// grouped tabs. Only sites with 3 or more tabs are returned.
+export function siteForGrouping(tab) {
+  if (!tab || typeof tab.url !== 'string') return null;
+  try {
+    const u = new URL(tab.url);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.hostname.toLowerCase().replace(/^www\./, '') || null;
+  } catch {
+    return null;
+  }
+}
+
+export function groupableSites(tabs, windowId = null) {
+  const map = new Map();
+  for (const tab of Array.isArray(tabs) ? tabs : []) {
+    if (!tab || tab.id == null) continue;
+    if (windowId != null && tab.windowId !== windowId) continue;
+    if (tab.pinned || tab.active || isNewTabPage(tab)) continue;
+    if (tab.groupId != null && tab.groupId !== -1) continue;
+    const site = siteForGrouping(tab);
+    if (!site) continue;
+    if (!map.has(site)) map.set(site, []);
+    map.get(site).push(tab);
+  }
+  return [...map.entries()]
+    .filter(([, list]) => list.length >= 3)
+    .map(([site, list]) => ({
+      site,
+      tabs: list.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+    }))
+    .sort((a, b) => (a.tabs[0]?.index ?? 0) - (b.tabs[0]?.index ?? 0) || a.site.localeCompare(b.site));
+}
+
+export async function groupTabsBySite() {
+  const ctx = await currentTabContext();
+  const windowId = ctx.windowId ?? currentWindowId;
+  let tabs = [];
+  try {
+    tabs = (await browser.tabs.query({})) || [];
+  } catch {
+    tabs = [];
+  }
+  const sites = groupableSites(tabs, windowId);
+  if (!sites.length) {
+    showToast('nothing to group');
+    return 0;
+  }
+  const created = [];
+  let failed = 0;
+  let moved = 0;
+  for (const group of sites) {
+    const tabIds = group.tabs.map((t) => t.id);
+    const originals = group.tabs.map((t) => ({ id: t.id, index: t.index ?? 0 }));
+    try {
+      const groupId = await browser.tabs.group({ tabIds });
+      if (groupId != null && browser.tabGroups && typeof browser.tabGroups.update === 'function') {
+        try {
+          await browser.tabGroups.update(groupId, { title: group.site, collapsed: true });
+        } catch {
+          // The group exists even if its title/collapsed state could not be set.
+        }
+      }
+      created.push({ groupId, originals });
+      moved += tabIds.length;
+    } catch {
+      failed += 1;
+    }
+  }
+  if (!created.length) {
+    showToast('could not group tabs');
+    return 0;
+  }
+  const label =
+    `grouped ${moved} tabs in ${created.length} ${created.length === 1 ? 'group' : 'groups'}` +
+    (failed ? ` \u00b7 ${failed} failed` : '');
+  armUndo({
+    label,
+    undoFn: async () => {
+      const all = created.flatMap((entry) => entry.originals).sort((a, b) => a.index - b.index);
+      for (const entry of created) {
+        const ids = entry.originals.map((o) => o.id);
+        try {
+          await browser.tabs.ungroup(ids);
+        } catch {
+          // Try each tab so one vanished tab cannot stop the others.
+          for (const id of ids) {
+            try {
+              await browser.tabs.ungroup([id]);
+            } catch {
+              // Tab already gone.
+            }
+          }
+        }
+      }
+      let restored = 0;
+      for (const original of all) {
+        try {
+          await browser.tabs.move(original.id, { index: original.index });
+          restored += 1;
+        } catch {
+          // Tab already closed.
+        }
+      }
+      if (restored < all.length) showToast(`restored ${restored} of ${all.length} tabs`);
+    }
+  });
+  return moved;
+}
+
 export function duplicateGroups(tabs, { scope = 'window', windowId = null } = {}) {
   if (!Array.isArray(tabs)) return [];
   const groups = new Map();
@@ -375,6 +486,21 @@ export function initTabDebtKeys() {
     group: 'Slash commands',
     mode: 'command'
   });
+  if (typeof browser !== 'undefined' && browser.tabs && typeof browser.tabs.group === 'function') {
+    registerCommand({
+      name: 'group',
+      usage: '/group',
+      description: 'Group tabs by site for sites with 3 or more tabs',
+      run: () => groupTabsBySite()
+    });
+    registerKey({
+      id: 'cmd-group',
+      display: '/group',
+      label: 'Group tabs by site (3 or more tabs)',
+      group: 'Slash commands',
+      mode: 'command'
+    });
+  }
 }
 
 export async function initTabDebt() {
