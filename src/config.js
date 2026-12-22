@@ -17,7 +17,6 @@ import { refreshCounts } from './tabdebt.js';
 import { refreshContinue } from './sessions.js';
 import {
   THEMES,
-  THEME_IDS,
   THEME_CHOICES,
   CUSTOM_KEYS,
   normalizeThemeChoice,
@@ -661,31 +660,24 @@ function buildLinksSection(cfg) {
 // --- general / tabs / data sections --------------------------------------
 
 function buildThemeSwatches(cfg) {
+  const resolved = resolveTheme(cfg.theme, { custom: cfg.customTheme });
+  const squares = [
+    ['bg', 'background'],
+    ['panel', 'panel'],
+    ['text', 'text'],
+    ['dim', 'dim'],
+    ['accent', 'accent']
+  ];
   const wrap = make('div', 'cfg-swatches');
-  wrap.setAttribute('role', 'group');
-  wrap.setAttribute('aria-label', 'Theme palettes');
-  const current = resolveTheme(cfg.theme, { custom: cfg.customTheme }).id;
-  for (const id of THEME_IDS) {
-    const t = THEMES[id];
-    const btn = make('button', 'cfg-swatch');
-    btn.type = 'button';
-    btn.title = t.name;
-    btn.setAttribute('aria-label', `Use ${t.name}`);
-    btn.setAttribute('aria-pressed', String(cfg.theme === id));
-    if (cfg.theme === id) btn.classList.add('is-active');
-    btn.style.setProperty('--sw-bg', t.tokens.bg);
-    btn.style.setProperty('--sw-accent', t.tokens.accent);
-    btn.style.setProperty('--sw-text', t.tokens.text);
-    btn.append(make('span', 'cfg-swatch-preview'));
-    const label = make('span', 'cfg-swatch-name', t.name);
-    btn.append(label);
-    btn.addEventListener('click', () => {
-      updateConfig((c) => { c.theme = id; });
-      renderConfig();
-    });
-    wrap.append(btn);
+  wrap.setAttribute('role', 'img');
+  wrap.setAttribute('aria-label', `Current theme colours: ${squares.map(([key, label]) => `${label} ${resolved.tokens[key]}`).join(', ')}`);
+  for (const [key, label] of squares) {
+    const sq = make('span', 'cfg-swatch');
+    sq.dataset.token = key;
+    sq.title = `${label} ${resolved.tokens[key]}`;
+    sq.style.background = resolved.tokens[key];
+    wrap.append(sq);
   }
-  void current;
   return wrap;
 }
 
@@ -763,9 +755,10 @@ function buildGeneralSection(cfg) {
     String(cfg.clock12h),
     (v) => updateConfig((c) => { c.clock12h = v === 'true'; })
   );
+  const themeField = make('div', 'cfg-theme-field');
+  themeField.append(theme, buildThemeSwatches(cfg));
   return section('General', [
-    row('theme', theme),
-    row('palettes', buildThemeSwatches(cfg)),
+    row('theme', themeField),
     row('clock', clock)
   ]);
 }
@@ -1132,6 +1125,14 @@ export async function initConfig() {
       applyThemeCommand(arg);
     }
   });
+  registerKey({
+    id: 'cmd-theme',
+    display: '/theme',
+    label: 'Switch theme (palette list, or /theme <name>)',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+
   const dialog = document.getElementById('config-dialog');
   if (dialog) {
     dialog.addEventListener('close', () => {
