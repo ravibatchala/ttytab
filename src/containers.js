@@ -152,7 +152,7 @@ function buildContainersSection(cfg) {
       'cfg-hint',
       containers.enabled
         ? 'on \u2014 tab rows in the palette show a dot in their container colour, and quick links can pick a container'
-        : 'off \u2014 enabling asks Firefox for contextual identities (names and colours); reading a tab\u2019s container id needs only the tabs permission'
+        : 'off \u2014 enabling shows container names and colours in the palette. Firefox does not let extensions request contextual identities at runtime, so that permission is granted at install.'
     )
   );
 
@@ -179,16 +179,10 @@ function buildContainersSection(cfg) {
       rereadConfigDialog();
       return;
     }
-    let granted = false;
-    try {
-      granted = await browser.permissions.request({ permissions: ['contextualIdentities'] });
-    } catch {
-      granted = false;
-    }
-    if (!granted) {
-      errBox.textContent = 'contextual identities permission denied \u2014 containers stay off';
-      return;
-    }
+    // contextualIdentities cannot be requested at runtime: Firefox's
+    // permissions schema rejects it for permissions.request and optional
+    // permissions, so the manifest declares it as required and enabling the
+    // feature is a plain config change. Only "cookies" below is requestable.
     updateConfig((c) => { c.containers.enabled = true; });
     rereadConfigDialog();
   });
