@@ -30,6 +30,36 @@ export function slotTitle(tabs) {
   return more > 0 ? `${base} + ${more} more` : base;
 }
 
+const OWN_ABOUT_URLS = new Set(['about:newtab', 'about:home', 'about:blank']);
+
+function stripQueryHash(url) {
+  return String(url).split('#')[0].split('?')[0];
+}
+
+// The page's own new tab and Firefox's built-in new tab URLs never count as
+// real tabs in Continue. The extension URL is passed in from the runtime, with
+// a path fallback so pure tests and older cache entries behave the same.
+export function isOwnPageUrl(url, extensionUrl = '') {
+  if (typeof url !== 'string' || !url) return false;
+  const clean = stripQueryHash(url);
+  if (OWN_ABOUT_URLS.has(clean)) return true;
+  if (extensionUrl && clean === stripQueryHash(extensionUrl)) return true;
+  return clean.startsWith('moz-extension://') && clean.endsWith('/newtab/newtab.html');
+}
+
+function withoutOwnPages(tabs, extensionUrl) {
+  if (!Array.isArray(tabs)) return [];
+  return tabs.filter((t) => t && !isOwnPageUrl(t.url, extensionUrl));
+}
+
+function runtimeNewTabUrl() {
+  try {
+    return browser.runtime.getURL('newtab/newtab.html');
+  } catch {
+    return '';
+  }
+}
+
 export function pruneSwept(list, now = Date.now(), max = 20, retentionDays = 30) {
   if (!Array.isArray(list)) return [];
   const cutoff = now - retentionDays * DAY;
@@ -89,7 +119,8 @@ function decorateSlot(candidate, now) {
 }
 
 // recentClosed comes straight from sessions.getRecentlyClosed; swept from storage.
-export function buildContinue(recentClosed = [], swept = [], now = Date.now(), limit = 3) {
+export function buildContinue(recentClosed = [], swept = [], now = Date.now(), limit = 3, options = {}) {
+  const extensionUrl = typeof options === 'string' ? options : options?.extensionUrl || '';
   const multi = [];
   const singles = [];
 
@@ -98,16 +129,20 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     const time = s.lastModified || now;
     // Firefox exposes the restore handle as sessionId on the window or tab;
     // older fixtures and Chrome-style data carry it as a top-level id.
-    if (s.window && Array.isArray(s.window.tabs) && s.window.tabs.length) {
+    if (s.window && Array.isArray(s.window.tabs)) {
+      const tabs = withoutOwnPages(s.window.tabs, extensionUrl);
+      if (!tabs.length) continue;
       const sessionId = s.window.sessionId || s.id;
       if (!sessionId) continue;
-      const candidate = { kind: 'closed', id: String(sessionId), tabs: s.window.tabs, time };
-      if (s.window.tabs.length >= 2) multi.push(candidate);
+      const candidate = { kind: 'closed', id: String(sessionId), tabs, time };
+      if (tabs.length >= 2) multi.push(candidate);
       else singles.push(candidate);
     } else if (s.tab) {
+      const tabs = withoutOwnPages([s.tab], extensionUrl);
+      if (!tabs.length) continue;
       const sessionId = s.tab.sessionId || s.id;
       if (!sessionId) continue;
-      singles.push({ kind: 'closed', id: String(sessionId), tabs: [s.tab], time });
+      singles.push({ kind: 'closed', id: String(sessionId), tabs, time });
     }
   }
 
@@ -116,7 +151,9 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   if (multi.length < 3) candidates.push(...singles);
   for (const s of swept) {
     if (!s || !Array.isArray(s.tabs)) continue;
-    candidates.push({ kind: 'swept', id: s.id, tabs: s.tabs, time: s.createdAt || 0 });
+    const tabs = withoutOwnPages(s.tabs, extensionUrl);
+    if (!tabs.length) continue;
+    candidates.push({ kind: 'swept', id: s.id, tabs, time: s.createdAt || 0 });
   }
 
   candidates.sort((a, b) => b.time - a.time);
@@ -147,7 +184,7 @@ export async function refreshContinue() {
     recent = [];
   }
   const swept = await loadSwept();
-  const slots = buildContinue(recent, swept, Date.now(), 3);
+  const slots = buildContinue(recent, swept, Date.now(), 3, { extensionUrl: runtimeNewTabUrl() });
   setState({ continueSlots: slots, swept });
   // Only the display fields are cached; tab lists stay in storage.local.
   writeCache({
