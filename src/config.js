@@ -16,6 +16,19 @@ import {
 import { refreshCounts } from './tabdebt.js';
 import { refreshContinue, removeNamedSession } from './sessions.js';
 import {
+  syncFromConfig,
+  initSync,
+  enableSync,
+  disableSync,
+  chooseUpload,
+  chooseUseSynced,
+  clearSyncedCopy,
+  setSyncApplier,
+  setSyncNotify,
+  getSyncState,
+  listenForSyncChanges
+} from './sync.js';
+import {
   THEMES,
   THEME_CHOICES,
   CUSTOM_KEYS,
@@ -42,11 +55,12 @@ export function defaultConfig() {
     links: DEFAULT_LINKS.map((l) => ({ ...l })),
     bangs: DEFAULT_BANGS.map((b) => ({ ...b })),
     bangsEnabled: true,
-    showHints: 'auto'
+    showHints: 'auto',
+    syncSettings: false
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled', 'showHints'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled', 'showHints', 'syncSettings'];
 const MAX_LINKS = 30;
 
 function isPlainObject(v) {
@@ -128,6 +142,7 @@ export function validateConfig(raw) {
   if (typeof raw.keepAfterOpening !== 'boolean') errors.push('keepAfterOpening: must be true or false');
   if (typeof raw.bangsEnabled !== 'boolean') errors.push('bangsEnabled: must be true or false');
   if (!['auto', 'always', 'never'].includes(raw.showHints)) errors.push('showHints: must be auto, always or never');
+  if (typeof raw.syncSettings !== 'boolean') errors.push('syncSettings: must be true or false');
   const bangs = validateBangsList(raw.bangs, errors);
 
   const links = validateLinksList(raw.links, errors);
@@ -153,7 +168,8 @@ export function validateConfig(raw) {
       links,
       bangs,
       bangsEnabled: raw.bangsEnabled,
-      showHints: raw.showHints
+      showHints: raw.showHints,
+      syncSettings: raw.syncSettings
     }
   };
 }
@@ -207,6 +223,7 @@ export function applyConfig(config) {
   refreshCounts();
   refreshContinue();
   refreshPalette();
+  void syncFromConfig(config);
 }
 
 export function updateConfig(mutator) {
@@ -883,6 +900,74 @@ export function triggerDownload(filename, text, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function handleSyncToggle(on) {
+  if (!on) {
+    updateConfig((c) => { c.syncSettings = false; });
+    disableSync();
+    renderConfig();
+    return;
+  }
+  if (!updateConfig((c) => { c.syncSettings = true; })) {
+    renderConfig();
+    return;
+  }
+  await enableSync(getState().config);
+  renderConfig();
+}
+
+function buildSyncRows(children) {
+  const cfg = getState().config || {};
+  const syncRow = make('div', 'cfg-row');
+  syncRow.append(make('span', 'cfg-label', 'sync settings'));
+  const field = make('div', 'cfg-field');
+  const syncSelect = selectControl(
+    [
+      { value: 'false', label: 'off' },
+      { value: 'true', label: 'on' }
+    ],
+    String(Boolean(cfg.syncSettings)),
+    (v) => { void handleSyncToggle(v === 'true'); }
+  );
+  syncSelect.setAttribute('aria-label', 'Sync settings');
+  const clearBtn = make('button', 'cfg-btn cfg-sync-clear', 'clear synced copy');
+  clearBtn.type = 'button';
+  clearBtn.addEventListener('click', async () => {
+    const ok = await clearSyncedCopy();
+    if (ok) showToast('cleared synced copy');
+    renderConfig();
+  });
+  field.append(syncSelect, clearBtn);
+  syncRow.append(field);
+  children.push(syncRow);
+
+  const syncState = getSyncState();
+  if (cfg.syncSettings === true && syncState.choice) {
+    const choice = make('div', 'cfg-row');
+    choice.append(make('span', 'cfg-label', 'synced settings found'));
+    const choiceField = make('div', 'cfg-field');
+    const useBtn = make('button', 'cfg-btn cfg-sync-use', 'use synced settings');
+    useBtn.type = 'button';
+    useBtn.addEventListener('click', async () => {
+      await chooseUseSynced(getState().config);
+      renderConfig();
+    });
+    const uploadBtn = make('button', 'cfg-btn cfg-sync-upload', "upload this device's settings");
+    uploadBtn.type = 'button';
+    uploadBtn.addEventListener('click', async () => {
+      await chooseUpload(getState().config);
+      renderConfig();
+    });
+    choiceField.append(useBtn, uploadBtn);
+    choice.append(choiceField);
+    children.push(choice);
+  }
+  if (syncState.error) {
+    const err = make('p', 'cfg-inline-error cfg-sync-error', syncState.error);
+    err.setAttribute('role', 'alert');
+    children.push(err);
+  }
+}
+
 export function buildDataSection() {
   const actions = make('div', 'cfg-row');
   actions.append(make('span', 'cfg-label', 'data'));
@@ -956,6 +1041,7 @@ export function buildDataSection() {
   actions.append(buttons);
 
   const children = [actions];
+  buildSyncRows(children);
   for (const session of getState().namedSessions || []) {
     const r = make('div', 'cfg-row cfg-named-session');
     r.append(make('span', 'cfg-label', `session: ${session.name}`));
@@ -1113,6 +1199,7 @@ export async function resetAllData() {
   rawErrors = [];
   rawMode = false;
   linkDrafts = [];
+  disableSync();
   await refreshCounts();
   await refreshContinue();
   refreshPalette();
@@ -1234,6 +1321,19 @@ export async function initConfig() {
     });
   }
 
+  setSyncApplier((patch) => {
+    const ok = updateConfig((c) => {
+      Object.assign(c, patch);
+    });
+    const dialog = document.getElementById('config-dialog');
+    if (dialog && dialog.open) renderConfig();
+    return ok;
+  });
+  setSyncNotify(() => {
+    const dialog = document.getElementById('config-dialog');
+    if (dialog && dialog.open) renderConfig();
+  });
+  listenForSyncChanges();
   const stored = await getStored('config');
   const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
   if (!stored.config) {
@@ -1254,4 +1354,5 @@ export async function initConfig() {
     links: cfg.links,
     showHints: cfg.showHints
   });
+  await initSync(cfg);
 }
