@@ -15,11 +15,22 @@ import {
 } from './links.js';
 import { refreshCounts } from './tabdebt.js';
 import { refreshContinue } from './sessions.js';
+import {
+  THEMES,
+  THEME_IDS,
+  THEME_CHOICES,
+  CUSTOM_KEYS,
+  normalizeThemeChoice,
+  resolveTheme,
+  validateCustomTheme,
+  themeCachePatch
+} from './themes.js';
 
 export function defaultConfig() {
   return {
     version: 1,
     theme: 'auto',
+    customTheme: { mode: 'dark', tokens: {} },
     clock12h: false,
     staleDays: 3,
     tabScope: 'window',
@@ -32,7 +43,7 @@ export function defaultConfig() {
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'links', 'news', 'containers'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'links', 'news', 'containers'];
 const MAX_LINKS = 30;
 const MAX_FEEDS = 20;
 
@@ -132,7 +143,8 @@ export function validateConfig(raw) {
   }
 
   if (raw.version !== undefined && raw.version !== 1) errors.push('version: must be 1');
-  if (!['auto', 'dark', 'light'].includes(raw.theme)) errors.push('theme: must be auto, dark or light');
+  if (!THEME_CHOICES.includes(raw.theme)) errors.push('theme: must be auto, a theme id or custom');
+  const customTheme = validateCustomTheme(raw.customTheme, errors);
   if (typeof raw.clock12h !== 'boolean') errors.push('clock12h: must be true or false');
   if (!isIntIn(raw.staleDays, 1, 30)) errors.push('staleDays: must be a whole number from 1 to 30');
   if (!['window', 'all'].includes(raw.tabScope)) errors.push('tabScope: must be window or all');
@@ -179,6 +191,7 @@ export function validateConfig(raw) {
     config: {
       version: 1,
       theme: raw.theme,
+      customTheme,
       clock12h: raw.clock12h,
       staleDays: raw.staleDays,
       tabScope: raw.tabScope,
@@ -197,6 +210,8 @@ export function coerceConfig(raw) {
   const base = defaultConfig();
   if (!isPlainObject(raw)) return base;
   const normalized = { ...raw };
+  // v1 stored theme: dark|light; v2 names the palettes explicitly.
+  if ('theme' in raw) normalized.theme = normalizeThemeChoice(raw.theme);
   // v1 had one global jump-to-existing switch; v2 stores it per link. Old
   // links with no whenOpen inherit the old global preference.
   if (Array.isArray(raw.links)) {
@@ -210,7 +225,7 @@ export function coerceConfig(raw) {
   const out = { ...base };
   for (const key of KNOWN_KEYS) {
     if (!(key in raw)) continue;
-    const res = validateConfig({ ...defaultConfig(), [key]: raw[key] });
+    const res = validateConfig({ ...defaultConfig(), [key]: normalized[key] });
     if (res.ok) out[key] = res.config[key];
   }
   return out;
@@ -218,7 +233,7 @@ export function coerceConfig(raw) {
 
 export function applyConfig(config) {
   setState({ config });
-  writeCache({ theme: config.theme, clock12h: config.clock12h, links: config.links });
+  writeCache({ ...themeCachePatch(config), clock12h: config.clock12h, links: config.links });
   setStored({ config });
   refreshCounts();
   refreshContinue();
@@ -634,15 +649,100 @@ function buildLinksSection(cfg) {
 
 // --- general / tabs / data sections --------------------------------------
 
+function buildThemeSwatches(cfg) {
+  const wrap = make('div', 'cfg-swatches');
+  wrap.setAttribute('role', 'group');
+  wrap.setAttribute('aria-label', 'Theme palettes');
+  const current = resolveTheme(cfg.theme, { custom: cfg.customTheme }).id;
+  for (const id of THEME_IDS) {
+    const t = THEMES[id];
+    const btn = make('button', 'cfg-swatch');
+    btn.type = 'button';
+    btn.title = t.name;
+    btn.setAttribute('aria-label', `Use ${t.name}`);
+    btn.setAttribute('aria-pressed', String(cfg.theme === id));
+    if (cfg.theme === id) btn.classList.add('is-active');
+    btn.style.setProperty('--sw-bg', t.tokens.bg);
+    btn.style.setProperty('--sw-accent', t.tokens.accent);
+    btn.style.setProperty('--sw-text', t.tokens.text);
+    btn.append(make('span', 'cfg-swatch-preview'));
+    const label = make('span', 'cfg-swatch-name', t.name);
+    btn.append(label);
+    btn.addEventListener('click', () => {
+      updateConfig((c) => { c.theme = id; });
+      renderConfig();
+    });
+    wrap.append(btn);
+  }
+  void current;
+  return wrap;
+}
+
+function buildCustomThemeSection(cfg) {
+  if (cfg.theme !== 'custom') return null;
+  const custom = cfg.customTheme || { mode: 'dark', tokens: {} };
+  const mode = custom.mode === 'light' ? 'light' : 'dark';
+  const resolved = resolveTheme('custom', { custom, prefersDark: mode === 'dark' });
+  const modeSel = selectControl(
+    [
+      { value: 'dark', label: 'dark base' },
+      { value: 'light', label: 'light base' }
+    ],
+    mode,
+    (v) => {
+      updateConfig((c) => {
+        c.customTheme = { mode: v, tokens: c.customTheme?.tokens || {} };
+      });
+      renderConfig();
+    }
+  );
+  const children = [row('custom base', modeSel)];
+  for (const key of CUSTOM_KEYS) {
+    const input = make('input', 'cfg-input cfg-color');
+    input.type = 'color';
+    input.value = resolved.tokens[key];
+    input.setAttribute('aria-label', `Custom ${key} colour`);
+    const hex = make('code', 'cfg-hex', resolved.tokens[key]);
+    input.addEventListener('input', () => {
+      const value = input.value.toLowerCase();
+      hex.textContent = value;
+      updateConfig((c) => {
+        const prev = c.customTheme && typeof c.customTheme === 'object' ? c.customTheme : { mode: 'dark', tokens: {} };
+        c.customTheme = {
+          mode: prev.mode === 'light' ? 'light' : 'dark',
+          tokens: { ...(prev.tokens || {}), [key]: value }
+        };
+      });
+    });
+    const field = make('div', 'cfg-field cfg-color-field');
+    field.append(input, hex);
+    const r = make('div', 'cfg-row');
+    r.append(make('span', 'cfg-label', key), field);
+    children.push(r);
+  }
+  children.push(
+    make(
+      'p',
+      'cfg-hint',
+      'six-digit hex per token \u00b7 tokens you leave alone follow the base \u00b7 container colours follow the built-in default for the base'
+    )
+  );
+  return section('Custom theme', children);
+}
+
 function buildGeneralSection(cfg) {
   const theme = selectControl(
     [
-      { value: 'auto', label: 'auto (system)' },
-      { value: 'dark', label: 'dark' },
-      { value: 'light', label: 'light' }
+      ...THEME_CHOICES.map((id) => ({
+        value: id,
+        label: id === 'auto' ? 'auto (follow system)' : id === 'custom' ? 'custom' : THEMES[id].name
+      }))
     ],
     cfg.theme,
-    (v) => updateConfig((c) => { c.theme = v; })
+    (v) => {
+      updateConfig((c) => { c.theme = v; });
+      renderConfig();
+    }
   );
   const clock = selectControl(
     [
@@ -652,7 +752,37 @@ function buildGeneralSection(cfg) {
     String(cfg.clock12h),
     (v) => updateConfig((c) => { c.clock12h = v === 'true'; })
   );
-  return section('General', [row('theme', theme), row('clock', clock)]);
+  return section('General', [
+    row('theme', theme),
+    row('palettes', buildThemeSwatches(cfg)),
+    row('clock', clock)
+  ]);
+}
+
+export function nextThemeChoice(current) {
+  const order = THEME_CHOICES.filter((id) => id !== 'custom');
+  const i = order.indexOf(normalizeThemeChoice(current));
+  return order[(i + 1) % order.length];
+}
+
+export function applyThemeCommand(arg) {
+  const raw = String(arg ?? '').trim().toLowerCase();
+  const cfg = getState().config;
+  if (!cfg) return null;
+  if (!raw) {
+    const next = nextThemeChoice(cfg.theme);
+    updateConfig((c) => { c.theme = next; });
+    const label = next === 'auto' ? 'auto' : THEMES[next].name;
+    showToast(`theme: ${label}`);
+    return next;
+  }
+  if (!THEME_CHOICES.includes(raw)) {
+    showToast(`unknown theme "${raw}"`);
+    return null;
+  }
+  updateConfig((c) => { c.theme = raw; });
+  showToast(`theme: ${raw === 'auto' ? 'auto' : raw === 'custom' ? 'custom' : THEMES[raw].name}`);
+  return raw;
 }
 
 function buildTabsSection(cfg) {
@@ -857,11 +987,17 @@ function renderConfig() {
     ...base,
     ...live,
     links: Array.isArray(live.links) && live.links.length ? live.links : base.links,
+    customTheme: {
+      mode: live.customTheme?.mode === 'light' ? 'light' : 'dark',
+      tokens: { ...(live.customTheme?.tokens || {}) }
+    },
     news: { ...base.news, ...(live.news || {}) },
     containers: { ...base.containers, ...(live.containers || {}) }
   };
   const frag = document.createDocumentFragment();
   frag.append(buildGeneralSection(cfg));
+  const customSection = buildCustomThemeSection(cfg);
+  if (customSection) frag.append(customSection);
   frag.append(buildTabsSection(cfg));
   frag.append(buildLinksSection(cfg));
   for (const builder of extraSections) {
@@ -895,7 +1031,7 @@ export async function resetAllData() {
     continueSlots: [],
     toast: null
   });
-  writeCache({ theme: cfg.theme, clock12h: false, links: cfg.links, today: '' });
+  writeCache({ ...themeCachePatch(cfg), clock12h: false, links: cfg.links, today: '' });
   importErrors = [];
   rawErrors = [];
   rawMode = false;
@@ -936,6 +1072,35 @@ export async function initConfig() {
     description: 'Open settings',
     run: () => openConfigOverlay()
   });
+  registerCommand({
+    name: 'theme',
+    usage: '/theme <name>',
+    description: 'Switch theme; pick a palette or type /theme <name>',
+    takesArg: true,
+    build: (arg) => {
+      const current = getState().config?.theme || 'auto';
+      const q = String(arg ?? '').trim().toLowerCase();
+      const ids = THEME_CHOICES.filter(
+        (id) => !q || id.startsWith(q) || (THEMES[id]?.name || 'auto').toLowerCase().includes(q)
+      );
+      if (!ids.length) {
+        return [{ tag: 'cmd', title: 'no matching theme', note: THEME_CHOICES.join(' '), positions: [], kind: 'info', payload: {} }];
+      }
+      return ids.map((id) => ({
+        tag: 'cmd',
+        title: id === 'auto' ? '/theme auto' : `/theme ${id}`,
+        note:
+          (id === 'auto' ? 'auto (follow system)' : id === 'custom' ? 'custom colours' : THEMES[id].name) +
+          (current === id ? ' \u00b7 current' : ''),
+        positions: [],
+        kind: 'run',
+        payload: { name: 'theme', arg: id }
+      }));
+    },
+    run: (arg) => {
+      applyThemeCommand(arg);
+    }
+  });
 
   const dialog = document.getElementById('config-dialog');
   if (dialog) {
@@ -951,5 +1116,5 @@ export async function initConfig() {
   const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
   if (!stored.config) await setStored({ config: cfg });
   setState({ config: cfg });
-  writeCache({ theme: cfg.theme, clock12h: cfg.clock12h, links: cfg.links });
+  writeCache({ ...themeCachePatch(cfg), clock12h: cfg.clock12h, links: cfg.links });
 }

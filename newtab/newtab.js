@@ -1,4 +1,4 @@
-import { initUI, applyTheme, initToday } from '../src/ui.js';
+import { initUI, applyTheme, applyTokens, initToday } from '../src/ui.js';
 import { initConfig } from '../src/config.js';
 import { initFocus } from '../src/focus.js';
 import { initKeys } from '../src/keys.js';
@@ -11,6 +11,7 @@ import { initNews } from '../src/news.js';
 import { initContainers } from '../src/containers.js';
 import { readCache, readHintDismissed } from '../src/storage.js';
 import { setState } from '../src/state.js';
+import { normalizeThemeChoice, TOKEN_KEYS, isHexColor } from '../src/themes.js';
 
 const startedAt = performance.now();
 
@@ -20,11 +21,27 @@ const startedAt = performance.now();
 const cache = readCache();
 const seed = {};
 
+function validResolved(value) {
+  return Boolean(
+    value &&
+      (value.mode === 'dark' || value.mode === 'light') &&
+      value.tokens &&
+      TOKEN_KEYS.every((k) => isHexColor(value.tokens[k]))
+  );
+}
+
 if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
-  const cachedTheme = cache.theme === 'dark' || cache.theme === 'light' ? cache.theme : 'auto';
-  applyTheme(cachedTheme);
+  const cachedTheme = normalizeThemeChoice(cache.theme);
+  // v2 caches the fully resolved palette (including custom tokens), so the
+  // first paint never waits on storage.local or flash-falls back to auto.
+  if (validResolved(cache.themeResolved)) applyTokens(cache.themeResolved);
+  else applyTheme(cachedTheme, cache.customTheme);
   seed.config = {
     theme: cachedTheme,
+    customTheme:
+      cache.customTheme && typeof cache.customTheme === 'object'
+        ? cache.customTheme
+        : { mode: 'dark', tokens: {} },
     clock12h: Boolean(cache.clock12h),
     links: Array.isArray(cache.links)
       ? cache.links.filter(

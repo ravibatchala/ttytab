@@ -16,6 +16,7 @@ import {
 } from './readlater.js';
 import { containerClassFor } from './containers.js';
 import { APP_NAME } from './brand.js';
+import { resolveTheme, TOKEN_KEYS } from './themes.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -32,13 +33,35 @@ const PLACEHOLDERS = {
   insert: 'search tabs, bookmarks and history, or type /'
 };
 
-export function applyTheme(theme) {
+const prefersDark = () =>
+  typeof matchMedia === 'function' ? !matchMedia('(prefers-color-scheme: light)').matches : true;
+
+// Paint a resolved palette as inline custom properties. Setting them on the
+// root before first paint is what keeps theme switches and reloads flash-free.
+export function applyTokens(resolved) {
   const root = document.documentElement;
-  if (theme === 'dark' || theme === 'light') {
-    root.dataset.theme = theme;
-  } else {
-    delete root.dataset.theme;
+  if (!resolved || !resolved.tokens) return;
+  for (const key of TOKEN_KEYS) {
+    const value = resolved.tokens[key];
+    if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) {
+      root.style.setProperty(`--${key}`, value);
+    }
   }
+  const mode = resolved.mode === 'light' ? 'light' : 'dark';
+  root.dataset.theme = mode;
+  root.style.colorScheme = mode;
+}
+
+// Accepts a theme choice from config (auto, a built-in id or custom), or a
+// pre-resolved palette from the synchronous cache. Legacy v1 dark/light values
+// still resolve to the default themes.
+export function applyTheme(theme, custom = null) {
+  const resolved =
+    theme && typeof theme === 'object' && theme.tokens
+      ? theme
+      : resolveTheme(theme || 'auto', { custom, prefersDark: prefersDark() });
+  applyTokens(resolved);
+  return resolved;
 }
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -588,7 +611,7 @@ function wirePromptInteractions() {
 }
 
 function render(state) {
-  if (state.config) applyTheme(state.config.theme);
+  if (state.config) applyTheme(state.config.theme, state.config.customTheme);
   const want12 = Boolean(state.config?.clock12h);
   if (want12 !== clockMode12) {
     clockMode12 = want12;
@@ -616,4 +639,13 @@ export function initUI() {
   wirePromptInteractions();
   subscribe(render);
   scheduleClock();
+  if (typeof matchMedia === 'function') {
+    const mq = matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => {
+      const cfg = getState().config;
+      if (cfg && cfg.theme === 'auto') applyTheme('auto');
+    };
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+    else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+  }
 }
