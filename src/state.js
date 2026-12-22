@@ -22,7 +22,9 @@ const state = {
   drawerMode: 'active',
   toast: null,
   openLinkIds: [],
-  firstRunHint: true
+  firstRunHint: true,
+  hintOpens: 1,
+  hintDismissed: false
 };
 
 const subscribers = new Set();

@@ -271,6 +271,11 @@ body {
   color: var(--dim);
 }
 
+.hints.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .hint {
   padding: 0;
   border: 0;

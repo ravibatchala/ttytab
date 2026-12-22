@@ -8,7 +8,7 @@ import { initTabDebt } from '../src/tabdebt.js';
 import { initLinks } from '../src/links.js';
 import { initReadLater } from '../src/readlater.js';
 import { initUndo } from '../src/undo.js';
-import { readCache, readHintDismissed } from '../src/storage.js';
+import { readCache, readHintDismissed, recordHintOpen } from '../src/storage.js';
 import { setState } from '../src/state.js';
 import { normalizeThemeChoice, TOKEN_KEYS, isHexColor } from '../src/themes.js';
 import { readCacheEntries, recentRows } from '../src/recents.js';
@@ -39,6 +39,7 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
   else applyTheme(cachedTheme, cache.customTheme);
   seed.config = {
     theme: cachedTheme,
+    showHints: cache.showHints === 'always' || cache.showHints === 'never' ? cache.showHints : 'auto',
     customTheme:
       cache.customTheme && typeof cache.customTheme === 'object'
         ? cache.customTheme
@@ -89,6 +90,9 @@ if (Array.isArray(cache?.recents)) {
   }
 }
 
+const hintState = recordHintOpen();
+seed.hintOpens = hintState.opens;
+seed.hintDismissed = hintState.dismissed;
 if (readHintDismissed()) seed.firstRunHint = false;
 if (Object.keys(seed).length) setState(seed);
 

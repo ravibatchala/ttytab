@@ -5,7 +5,7 @@ import { getState, setState, showToast } from './state.js';
 import { rank } from './fuzzy.js';
 import { calcResult } from './calc.js';
 import { setPaletteHooks, registerKey } from './keys.js';
-import { writeCache } from './storage.js';
+import { writeCache, dismissHintRow } from './storage.js';
 import {
   recentTabs,
   recentRows,
@@ -899,6 +899,8 @@ async function copyResult(value) {
 export async function runCommand(name, arg = '') {
   const cmd = commands.find((c) => c.name === name);
   if (!cmd || typeof cmd.run !== 'function') return;
+  dismissHintRow();
+  if (!getState().hintDismissed) setState({ hintDismissed: true });
   await cmd.run(arg);
   if (cmd.keepOpen) return;
   // Commands act on the page, not on the query: clear the prompt and leave insert.

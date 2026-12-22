@@ -41,11 +41,12 @@ export function defaultConfig() {
     keepAfterOpening: false,
     links: DEFAULT_LINKS.map((l) => ({ ...l })),
     bangs: DEFAULT_BANGS.map((b) => ({ ...b })),
-    bangsEnabled: true
+    bangsEnabled: true,
+    showHints: 'auto'
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled', 'showHints'];
 const MAX_LINKS = 30;
 
 function isPlainObject(v) {
@@ -126,6 +127,7 @@ export function validateConfig(raw) {
   }
   if (typeof raw.keepAfterOpening !== 'boolean') errors.push('keepAfterOpening: must be true or false');
   if (typeof raw.bangsEnabled !== 'boolean') errors.push('bangsEnabled: must be true or false');
+  if (!['auto', 'always', 'never'].includes(raw.showHints)) errors.push('showHints: must be auto, always or never');
   const bangs = validateBangsList(raw.bangs, errors);
 
   const links = validateLinksList(raw.links, errors);
@@ -150,7 +152,8 @@ export function validateConfig(raw) {
       keepAfterOpening: raw.keepAfterOpening,
       links,
       bangs,
-      bangsEnabled: raw.bangsEnabled
+      bangsEnabled: raw.bangsEnabled,
+      showHints: raw.showHints
     }
   };
 }
@@ -197,7 +200,8 @@ export function applyConfig(config) {
   writeCache({
     ...themeCachePatch(config, prefersDarkScheme(), getState().firefoxTheme),
     clock12h: config.clock12h,
-    links: config.links
+    links: config.links,
+    showHints: config.showHints
   });
   setStored({ config });
   refreshCounts();
@@ -768,6 +772,15 @@ function buildGeneralSection(cfg) {
     String(cfg.clock12h),
     (v) => updateConfig((c) => { c.clock12h = v === 'true'; })
   );
+  const hints = selectControl(
+    [
+      { value: 'auto', label: 'auto (first 5 opens)' },
+      { value: 'always', label: 'always' },
+      { value: 'never', label: 'never' }
+    ],
+    cfg.showHints,
+    (v) => updateConfig((c) => { c.showHints = v; })
+  );
   const themeField = make('div', 'cfg-theme-field');
   themeField.append(theme, buildThemeSwatches(cfg));
   const resolved = resolveTheme(cfg.theme, {
@@ -782,7 +795,8 @@ function buildGeneralSection(cfg) {
   }
   return section('General', [
     row('theme', themeField),
-    row('clock', clock)
+    row('clock', clock),
+    row('hint row', hints, 'showHints: auto shows the first 5 page opens and hides after any slash command; always or never override')
   ]);
 }
 
@@ -1090,7 +1104,9 @@ export async function resetAllData() {
     drawerOpen: false,
     drawerMode: 'active',
     continueSlots: [],
-    toast: null
+    toast: null,
+    hintOpens: 1,
+    hintDismissed: false
   });
   writeCache({ ...themeCachePatch(cfg), clock12h: false, links: cfg.links, today: '' });
   importErrors = [];
@@ -1235,6 +1251,7 @@ export async function initConfig() {
   writeCache({
     ...themeCachePatch(cfg, prefersDarkScheme(), getState().firefoxTheme),
     clock12h: cfg.clock12h,
-    links: cfg.links
+    links: cfg.links,
+    showHints: cfg.showHints
   });
 }

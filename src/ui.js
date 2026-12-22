@@ -7,7 +7,7 @@ import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
 import { registerKey, openKeysOverlay } from './keys.js';
-import { getStored, setStored, writeCache } from './storage.js';
+import { getStored, setStored, writeCache, hintRowVisible } from './storage.js';
 import {
   readLaterSummary,
   toggleDrawer,
@@ -831,8 +831,16 @@ function wirePromptInteractions() {
   }
 }
 
+function renderHintRow(state) {
+  if (!els.hints) return;
+  const visible = hintRowVisible(state.config?.showHints || 'auto', state.hintOpens, state.hintDismissed);
+  els.hints.classList.toggle('is-hidden', !visible);
+  els.hints.setAttribute('aria-hidden', visible ? 'false' : 'true');
+}
+
 function render(state) {
   if (state.config) applyTheme(state.config.theme, state.config.customTheme, state.firefoxTheme);
+  renderHintRow(state);
   syncFirefoxTheme(state);
   const want12 = Boolean(state.config?.clock12h);
   if (want12 !== clockMode12) {
