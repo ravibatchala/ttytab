@@ -1,0 +1,101 @@
+// Recent tabs for the empty prompt. Pure selection helpers plus the small
+// cache serializer used by the boot path; palette.js owns the live list.
+
+export const DEFAULT_RECENT_TAB_COUNT = 5;
+export const MIN_RECENT_TAB_COUNT = 3;
+export const MAX_RECENT_TAB_COUNT = 8;
+
+export function isOwnNewTabUrl(url) {
+  return (
+    typeof url === 'string' &&
+    url.startsWith('moz-extension://') &&
+    url.includes('/newtab/newtab.html')
+  );
+}
+
+// Newest lastAccessed first, tabs in the current window ahead of the rest,
+// pinned tabs included, the extension's own new-tab pages and the current tab
+// excluded.
+export function recentTabs(tabs, { currentWindowId = null, currentTabId = null, limit = DEFAULT_RECENT_TAB_COUNT } = {}) {
+  const max = Math.min(MAX_RECENT_TAB_COUNT, Math.max(MIN_RECENT_TAB_COUNT, Math.floor(Number(limit) || DEFAULT_RECENT_TAB_COUNT)));
+  const candidates = [];
+  for (const tab of Array.isArray(tabs) ? tabs : []) {
+    if (!tab || tab.id == null) continue;
+    if (currentTabId != null && tab.id === currentTabId) continue;
+    if (isOwnNewTabUrl(tab.url)) continue;
+    candidates.push(tab);
+  }
+  candidates.sort((a, b) => {
+    const aw = currentWindowId != null && a.windowId === currentWindowId ? 1 : 0;
+    const bw = currentWindowId != null && b.windowId === currentWindowId ? 1 : 0;
+    if (aw !== bw) return bw - aw;
+    return (b.lastAccessed || 0) - (a.lastAccessed || 0);
+  });
+  return candidates.slice(0, max);
+}
+
+// One palette row per tab, in the same shape tabRow produces so selection,
+// clicking and Enter all reuse the existing tab-open path.
+export function recentRows(tabs, options = {}) {
+  return recentTabs(tabs, options).map((tab) => ({
+    tag: 'tab',
+    title: tab.title || tab.url || 'untitled',
+    note: domainOfUrl(tab.url),
+    positions: [],
+    kind: 'tab',
+    payload: {
+      id: tab.id,
+      windowId: tab.windowId,
+      url: tab.url,
+      cookieStoreId: tab.cookieStoreId || null
+    }
+  }));
+}
+
+function domainOfUrl(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+// Trim a tab down to what the cache needs; localStorage is user-writable so
+// readCacheEntries validates every field again.
+export function serializeRecents(tabs) {
+  return (Array.isArray(tabs) ? tabs : [])
+    .filter((t) => t && typeof t === 'object' && t.id != null)
+    .map((t) => ({
+      id: t.id,
+      windowId: t.windowId ?? null,
+      title: typeof t.title === 'string' ? t.title : '',
+      url: typeof t.url === 'string' ? t.url : '',
+      lastAccessed: Number.isFinite(t.lastAccessed) ? t.lastAccessed : 0,
+      pinned: Boolean(t.pinned),
+      cookieStoreId: typeof t.cookieStoreId === 'string' ? t.cookieStoreId : null
+    }));
+}
+
+export function readCacheEntries(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (t) =>
+        t &&
+        typeof t === 'object' &&
+        t.id != null &&
+        (typeof t.id === 'number' || typeof t.id === 'string') &&
+        typeof t.url === 'string' &&
+        t.url.length > 0 &&
+        !isOwnNewTabUrl(t.url)
+    )
+    .map((t) => ({
+      id: t.id,
+      windowId: t.windowId ?? null,
+      title: typeof t.title === 'string' ? t.title.slice(0, 500) : '',
+      url: t.url.slice(0, 4096),
+      lastAccessed: Number.isFinite(t.lastAccessed) ? t.lastAccessed : 0,
+      pinned: Boolean(t.pinned),
+      cookieStoreId: typeof t.cookieStoreId === 'string' ? t.cookieStoreId : null
+    }));
+}

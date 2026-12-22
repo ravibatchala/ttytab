@@ -336,6 +336,15 @@ body {
   list-style: none;
 }
 
+.palette-label {
+  padding: 9px 16px 3px;
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 1px;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
 .prow {
   display: flex;
   align-items: center;

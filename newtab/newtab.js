@@ -12,6 +12,8 @@ import { initContainers } from '../src/containers.js';
 import { readCache, readHintDismissed } from '../src/storage.js';
 import { setState } from '../src/state.js';
 import { normalizeThemeChoice, TOKEN_KEYS, isHexColor } from '../src/themes.js';
+import { readCacheEntries, recentRows } from '../src/recents.js';
+import { PALETTE_FOOTER } from '../src/palette.js';
 
 const startedAt = performance.now();
 
@@ -72,6 +74,19 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
         typeof s.minor === 'string' &&
         typeof s.action === 'string'
     );
+  }
+}
+
+// Last painted recent tabs: shown under the empty prompt before tabs.query
+// resolves, then replaced by the live list.
+if (Array.isArray(cache?.recents)) {
+  const cachedRecents = readCacheEntries(cache.recents);
+  const rows = recentRows(cachedRecents, { limit: 8 });
+  if (rows.length) {
+    seed.rows = rows;
+    seed.rowsLabel = 'recent tabs';
+    seed.paletteOpen = true;
+    seed.paletteFoot = PALETTE_FOOTER;
   }
 }
 

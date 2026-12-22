@@ -37,13 +37,14 @@ export function defaultConfig() {
     jumpToExisting: true,
     sweptMax: 20,
     sweptRetentionDays: 30,
+    recentTabCount: 5,
     links: DEFAULT_LINKS.map((l) => ({ ...l })),
     news: { enabled: false, feeds: [] },
     containers: { enabled: false, openInContainer: false }
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'links', 'news', 'containers'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'links', 'news', 'containers'];
 const MAX_LINKS = 30;
 const MAX_FEEDS = 20;
 
@@ -151,6 +152,7 @@ export function validateConfig(raw) {
   if (typeof raw.jumpToExisting !== 'boolean') errors.push('jumpToExisting: must be true or false');
   if (!isIntIn(raw.sweptMax, 1, 100)) errors.push('sweptMax: must be a whole number from 1 to 100');
   if (!isIntIn(raw.sweptRetentionDays, 1, 365)) errors.push('sweptRetentionDays: must be a whole number from 1 to 365');
+  if (!isIntIn(raw.recentTabCount, 3, 8)) errors.push('recentTabCount: must be a whole number from 3 to 8');
 
   const links = validateLinksList(raw.links, errors);
 
@@ -198,6 +200,7 @@ export function validateConfig(raw) {
       jumpToExisting: raw.jumpToExisting,
       sweptMax: raw.sweptMax,
       sweptRetentionDays: raw.sweptRetentionDays,
+      recentTabCount: raw.recentTabCount,
       links,
       news,
       containers
@@ -797,11 +800,13 @@ function buildTabsSection(cfg) {
   );
   const cap = numberControl(cfg.sweptMax, 1, 100, (v) => updateConfig((c) => { c.sweptMax = v; }));
   const retention = numberControl(cfg.sweptRetentionDays, 1, 365, (v) => updateConfig((c) => { c.sweptRetentionDays = v; }));
+  const recent = numberControl(cfg.recentTabCount, 3, 8, (v) => updateConfig((c) => { c.recentTabCount = v; }));
   return section('Tabs', [
     row('stale after (days)', stale),
     row('scope', scope),
     row('swept session cap', cap),
-    row('swept retention (days)', retention)
+    row('swept retention (days)', retention),
+    row('recent tabs on empty prompt', recent, '3 to 8; newest first, current window ahead of the rest')
   ]);
 }
 

@@ -5,6 +5,8 @@ import { getState, setState, showToast } from './state.js';
 import { rank } from './fuzzy.js';
 import { calcResult } from './calc.js';
 import { setPaletteHooks } from './keys.js';
+import { writeCache } from './storage.js';
+import { recentTabs, recentRows, serializeRecents, DEFAULT_RECENT_TAB_COUNT } from './recents.js';
 
 export const PALETTE_FOOTER = '\u2191\u2193 select \u00b7 \u23ce open \u00b7 esc back to normal';
 
@@ -431,14 +433,43 @@ export function mergeHistory(items) {
   sources.history = [...byUrl.values()];
 }
 
+let lastRecentsSig = '';
+
 function update({ resetSelection = true } = {}) {
   const st = getState();
-  const rows = buildRows(st.query, sources);
-  const paletteOpen = st.query.trim().length > 0;
+  const q = String(st.query ?? '').trim();
+  let rows;
+  let rowsLabel = '';
+  if (!q) {
+    // Until the live tab list has loaded, keep whatever boot painted from
+    // the synchronous cache instead of flashing an empty palette.
+    if (!loaded) return;
+    const limit = st.config?.recentTabCount ?? DEFAULT_RECENT_TAB_COUNT;
+    const recent = recentTabs(sources.tabs, {
+      currentWindowId: sources.currentWindowId,
+      currentTabId,
+      limit
+    });
+    rows = recentRows(sources.tabs, {
+      currentWindowId: sources.currentWindowId,
+      currentTabId,
+      limit
+    });
+    rowsLabel = rows.length ? 'recent tabs' : '';
+    const sig = JSON.stringify(serializeRecents(recent));
+    if (sig !== lastRecentsSig) {
+      lastRecentsSig = sig;
+      writeCache({ recents: serializeRecents(recent) });
+    }
+  } else {
+    rows = buildRows(st.query, sources);
+  }
+  const paletteOpen = rows.length > 0;
   let selected = resetSelection ? 0 : st.selected;
   if (selected >= rows.length) selected = Math.max(rows.length - 1, 0);
   setState({
     rows,
+    rowsLabel,
     paletteOpen,
     selected,
     paletteFoot: paletteOpen ? PALETTE_FOOTER : ''
@@ -668,9 +699,9 @@ export async function initPalette() {
     // listener registration is best effort
   }
 
-  if (getState().query.trim()) update({ resetSelection: false });
+  update({ resetSelection: false });
 }
 
 function refreshIfNeeded() {
-  if (loaded && getState().paletteOpen) refresh();
+  if (loaded) refresh();
 }

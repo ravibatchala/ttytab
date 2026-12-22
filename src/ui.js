@@ -218,6 +218,13 @@ function renderPalette(state) {
   }
 
   const frag = document.createDocumentFragment();
+  if (state.rowsLabel) {
+    const label = document.createElement('li');
+    label.className = 'palette-label';
+    label.setAttribute('role', 'presentation');
+    label.textContent = state.rowsLabel;
+    frag.append(label);
+  }
   state.rows.forEach((row, index) => {
     const li = document.createElement('li');
     li.className = 'prow';

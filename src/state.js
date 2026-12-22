@@ -4,6 +4,7 @@ const state = {
   focus: 'urlbar',
   query: '',
   rows: [],
+  rowsLabel: '',
   selected: 0,
   paletteOpen: false,
   paletteFoot: '',
