@@ -46,8 +46,7 @@ export function recentRows(tabs, options = {}) {
     payload: {
       id: tab.id,
       windowId: tab.windowId,
-      url: tab.url,
-      cookieStoreId: tab.cookieStoreId || null
+      url: tab.url
     }
   }));
 }
@@ -71,8 +70,7 @@ export function serializeRecents(tabs) {
       title: typeof t.title === 'string' ? t.title : '',
       url: typeof t.url === 'string' ? t.url : '',
       lastAccessed: Number.isFinite(t.lastAccessed) ? t.lastAccessed : 0,
-      pinned: Boolean(t.pinned),
-      cookieStoreId: typeof t.cookieStoreId === 'string' ? t.cookieStoreId : null
+      pinned: Boolean(t.pinned)
     }));
 }
 
@@ -95,7 +93,6 @@ export function readCacheEntries(raw) {
       title: typeof t.title === 'string' ? t.title.slice(0, 500) : '',
       url: t.url.slice(0, 4096),
       lastAccessed: Number.isFinite(t.lastAccessed) ? t.lastAccessed : 0,
-      pinned: Boolean(t.pinned),
-      cookieStoreId: typeof t.cookieStoreId === 'string' ? t.cookieStoreId : null
+      pinned: Boolean(t.pinned)
     }));
 }

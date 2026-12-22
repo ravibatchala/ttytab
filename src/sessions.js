@@ -76,8 +76,7 @@ export function pruneSwept(list, now = Date.now(), max = 20, retentionDays = 30)
         tabs: s.tabs.map((t) => ({
           url: String(t.url || ''),
           title: String(t.title || ''),
-          favIconUrl: t.favIconUrl || undefined,
-          cookieStoreId: t.cookieStoreId || undefined
+          favIconUrl: t.favIconUrl || undefined
         }))
       };
       // Read-later lifecycle fields (added in v2) survive pruning.
@@ -92,8 +91,7 @@ function sanitizeTabs(tabs) {
   return (tabs || []).map((t) => ({
     url: String(t.url || ''),
     title: String(t.title || ''),
-    favIconUrl: t.favIconUrl || undefined,
-    cookieStoreId: t.cookieStoreId || undefined
+    favIconUrl: t.favIconUrl || undefined
   }));
 }
 
@@ -257,22 +255,6 @@ export async function refreshContinue() {
   });
 }
 
-// containers.js plugs in here: returns a cookieStoreId when swept tabs should
-// return to their original containers, otherwise null.
-let sweptContainerResolver = null;
-
-export function setSweptContainerResolver(fn) {
-  sweptContainerResolver = typeof fn === 'function' ? fn : null;
-}
-
-function restoredContainer(cookieStoreId) {
-  try {
-    return sweptContainerResolver ? sweptContainerResolver(cookieStoreId) || null : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function restoreSwept(id, { keepRecord = false } = {}) {
   const stored = await getStored('swept');
   const list = Array.isArray(stored.swept) ? stored.swept : [];
@@ -284,16 +266,6 @@ export async function restoreSwept(id, { keepRecord = false } = {}) {
   const tabs = record.tabs.filter((t) => t && t.url);
   for (let i = 0; i < tabs.length; i++) {
     const active = i === 0;
-    const cookieStoreId = restoredContainer(tabs[i].cookieStoreId);
-    if (cookieStoreId) {
-      try {
-        await browser.tabs.create({ url: tabs[i].url, active, cookieStoreId });
-        continue;
-      } catch {
-        // Without the cookies permission or a live container, fall through to
-        // the default container.
-      }
-    }
     try {
       await browser.tabs.create({ url: tabs[i].url, active });
     } catch {

@@ -2,8 +2,7 @@ export default {
   ignoreFiles: [
     'test',
     'test/**',
-    'README.md',
-    'Build prompt newtab Firefox extension.md',
+    '*.md',
     'package.json',
     'package-lock.json',
     'node_modules',

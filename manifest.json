@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ttytab",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "A keyboard-first new tab that keeps your tabs under control. Everything stays local.",
   "icons": {
     "48": "icons/icon.svg",
@@ -12,7 +12,9 @@
       "id": "ttytab@ravibatchala",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": [
+          "none"
+        ]
       }
     },
     "gecko_android": {
@@ -23,20 +25,18 @@
     "newtab": "newtab/newtab.html"
   },
   "background": {
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
   "permissions": [
     "tabs",
     "sessions",
-    "topSites",
     "bookmarks",
     "history",
     "storage",
-    "search",
-    "contextualIdentities"
+    "search"
   ],
-  "optional_permissions": ["cookies"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
   }

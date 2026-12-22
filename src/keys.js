@@ -248,11 +248,7 @@ function renderKeysOverlay() {
   // Quick link hotkeys are live data, not static actions.
   if (Array.isArray(state.config?.links) && state.config.links.length) {
     const rows = state.config.links.map((link) =>
-      overlayRow(
-        link.hotkey,
-        link.name,
-        link.container ? `container ${state.containers?.[link.container]?.name || link.container}` : ''
-      )
+      overlayRow(link.hotkey, link.name)
     );
     rows.push(overlayRow('\u25cf', 'a matching tab is already open', 'enter jumps to it'));
     rows.push(overlayRow('shift', 'open a fresh page instead of jumping', 'quick links'));

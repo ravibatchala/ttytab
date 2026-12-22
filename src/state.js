@@ -20,7 +20,6 @@ const state = {
   drawerOpen: false,
   drawerMode: 'active',
   toast: null,
-  containers: {},
   openLinkIds: [],
   firstRunHint: true
 };

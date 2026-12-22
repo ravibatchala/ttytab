@@ -1,5 +1,5 @@
 // Config overlay: schema, persistence, live settings, data export/import and
-// the raw JSON editor. Quick-link, news and container sections plug in here.
+// the raw JSON editor.
 
 import { getState, setState, showToast } from './state.js';
 import { getStored, setStored, writeCache, clearCache } from './storage.js';
@@ -39,15 +39,12 @@ export function defaultConfig() {
     recentTabCount: 5,
     readLaterReviewDays: 14,
     keepAfterOpening: false,
-    links: DEFAULT_LINKS.map((l) => ({ ...l })),
-    news: { enabled: false, feeds: [] },
-    containers: { enabled: false, openInContainer: false }
+    links: DEFAULT_LINKS.map((l) => ({ ...l }))
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'news', 'containers'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links'];
 const MAX_LINKS = 30;
-const MAX_FEEDS = 20;
 
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -55,33 +52,6 @@ function isPlainObject(v) {
 
 function isIntIn(v, min, max) {
   return Number.isInteger(v) && v >= min && v <= max;
-}
-
-function isHttpUrlString(value) {
-  if (typeof value !== 'string') return false;
-  try {
-    const u = new URL(value);
-    return (u.protocol === 'http:' || u.protocol === 'https:') && Boolean(u.hostname);
-  } catch {
-    return false;
-  }
-}
-
-export function validateFeeds(list, path, errors) {
-  if (!Array.isArray(list)) {
-    errors.push(`${path}: must be an array`);
-    return null;
-  }
-  if (list.length > MAX_FEEDS) {
-    errors.push(`${path}: at most ${MAX_FEEDS} feeds`);
-    return null;
-  }
-  const out = [];
-  list.forEach((feed, i) => {
-    if (!isHttpUrlString(feed)) errors.push(`${path}[${i}]: must be an http(s) url`);
-    else out.push(feed.trim());
-  });
-  return out;
 }
 
 export function validateLinksList(list, errors) {
@@ -100,16 +70,12 @@ export function validateLinksList(list, errors) {
       return;
     }
     for (const k of Object.keys(item)) {
-      if (!['id', 'name', 'url', 'hotkey', 'container', 'whenOpen'].includes(k)) {
+      if (!['id', 'name', 'url', 'hotkey', 'whenOpen'].includes(k)) {
         errors.push(`links[${i}]: unknown field "${k}"`);
       }
     }
     if (item.id !== undefined && (typeof item.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/i.test(item.id))) {
       errors.push(`links[${i}].id: must be letters, digits and dashes`);
-      return;
-    }
-    if (item.container != null && (typeof item.container !== 'string' || !item.container.trim())) {
-      errors.push(`links[${i}].container: must be a non-empty string or null`);
       return;
     }
     const res = validateLinkInput(item, out, null);
@@ -127,7 +93,6 @@ export function validateLinksList(list, errors) {
       name: res.link.name,
       url: res.link.url,
       hotkey: res.link.hotkey,
-      container: res.link.container,
       whenOpen: res.link.whenOpen
     });
   });
@@ -161,35 +126,6 @@ export function validateConfig(raw) {
 
   const links = validateLinksList(raw.links, errors);
 
-  let news = null;
-  if (!isPlainObject(raw.news)) {
-    errors.push('news: must be an object');
-  } else {
-    for (const k of Object.keys(raw.news)) {
-      if (!['enabled', 'feeds'].includes(k)) errors.push(`news: unknown field "${k}"`);
-    }
-    if (typeof raw.news.enabled !== 'boolean') errors.push('news.enabled: must be true or false');
-    const feeds = validateFeeds(raw.news.feeds, 'news.feeds', errors);
-    news = { enabled: Boolean(raw.news.enabled), feeds: feeds || [] };
-  }
-
-  let containers = null;
-  if (!isPlainObject(raw.containers)) {
-    errors.push('containers: must be an object');
-  } else {
-    for (const k of Object.keys(raw.containers)) {
-      if (!['enabled', 'openInContainer'].includes(k)) errors.push(`containers: unknown field "${k}"`);
-    }
-    if (typeof raw.containers.enabled !== 'boolean') errors.push('containers.enabled: must be true or false');
-    if (typeof raw.containers.openInContainer !== 'boolean') {
-      errors.push('containers.openInContainer: must be true or false');
-    }
-    containers = {
-      enabled: Boolean(raw.containers.enabled),
-      openInContainer: Boolean(raw.containers.openInContainer)
-    };
-  }
-
   if (errors.length) return { ok: false, errors, config: null };
 
   return {
@@ -208,9 +144,7 @@ export function validateConfig(raw) {
       recentTabCount: raw.recentTabCount,
       readLaterReviewDays: raw.readLaterReviewDays,
       keepAfterOpening: raw.keepAfterOpening,
-      links,
-      news,
-      containers
+      links
     }
   };
 }
@@ -220,15 +154,23 @@ export function coerceConfig(raw) {
   const base = defaultConfig();
   if (!isPlainObject(raw)) return base;
   const normalized = { ...raw };
+  // v3 removed news and containers; drop those stored blocks on upgrade.
+  delete normalized.news;
+  delete normalized.containers;
   // v1 stored theme: dark|light; v2 names the palettes explicitly.
   if ('theme' in raw) normalized.theme = normalizeThemeChoice(raw.theme);
   // v1 had one global jump-to-existing switch; v2 stores it per link. Old
-  // links with no whenOpen inherit the old global preference.
+  // links with no whenOpen inherit the old global preference. v3 drops the
+  // container field from stored quick links.
   if (Array.isArray(raw.links)) {
     const fallback = raw.jumpToExisting === false ? 'new' : 'jump';
-    normalized.links = raw.links.map((l) =>
-      l && typeof l === 'object' && l.whenOpen === undefined ? { ...l, whenOpen: fallback } : l
-    );
+    normalized.links = raw.links.map((l) => {
+      if (!l || typeof l !== 'object') return l;
+      const clean = { ...l };
+      delete clean.container;
+      if (clean.whenOpen === undefined) clean.whenOpen = fallback;
+      return clean;
+    });
   }
   const full = validateConfig({ ...base, ...normalized });
   if (full.ok) return full.config;
@@ -272,18 +214,6 @@ export function updateConfig(mutator) {
 }
 
 // --- overlay plumbing -----------------------------------------------------
-
-const extraSections = [];
-let containerChoices = () => [];
-
-export function registerConfigSection(builder) {
-  if (typeof builder === 'function') extraSections.push(builder);
-}
-
-// Container modules can supply known cookie store ids with friendly names.
-export function setContainerChoices(fn) {
-  containerChoices = typeof fn === 'function' ? fn : () => [];
-}
 
 export function rereadConfigDialog() {
   const dialog = document.getElementById('config-dialog');
@@ -370,32 +300,6 @@ function currentLinks() {
   return getState().config?.links || [];
 }
 
-function containerField(value, onChange) {
-  const choices = containerChoices() || [];
-  const current = value || '';
-  if (choices.length) {
-    const sel = selectControl(
-      [{ value: '', label: 'default' }, ...choices.map((c) => ({ value: c.id, label: c.name }))],
-      current,
-      (v) => onChange(v || null),
-      'cfg-select cfg-container'
-    );
-    sel.setAttribute('aria-label', 'Container');
-    if (current && !choices.some((c) => c.id === current)) {
-      sel.append(new Option(current, current, true, true));
-    }
-    return sel;
-  }
-  const input = make('input', 'cfg-input cfg-container');
-  input.type = 'text';
-  input.placeholder = 'default';
-  input.value = current;
-  input.setAttribute('aria-label', 'Container');
-  input.title = 'Optional container id (firefox-container-1 and so on), empty for the default container';
-  input.addEventListener('input', () => onChange(input.value.trim() || null));
-  return input;
-}
-
 function errorLine(errors) {
   const keys = ['name', 'url', 'hotkey'];
   const parts = [];
@@ -434,18 +338,7 @@ function buildLinkRow(entry, index, total, isDraft) {
   hotkeyInput.setAttribute('aria-label', 'Quick link hotkey');
 
   let hotkeyTouched = !isDraft;
-  let containerValue = entry.container ?? null;
-
   const draft = isDraft ? linkDrafts.find((d) => d.key === st.draftKey) : null;
-  const containerInput = containerField(entry.container, (value) => {
-    containerValue = value;
-    if (st.draftKey) {
-      if (draft) draft.container = value;
-      applyLink();
-    } else {
-      editLink(st.id, { container: value }, true);
-    }
-  });
 
   const whenOpenSelect = selectControl(
     WHEN_OPEN_MODES.map((mode) => ({ value: mode, label: WHEN_OPEN_LABELS[mode] })),
@@ -499,7 +392,6 @@ function buildLinkRow(entry, index, total, isDraft) {
       name: nameInput.value,
       url: urlInput.value,
       hotkey: hotkeyInput.value,
-      container: containerValue,
       whenOpen: whenOpenSelect.value
     };
   }
@@ -516,7 +408,6 @@ function buildLinkRow(entry, index, total, isDraft) {
         d.name = vals.name;
         d.url = vals.url;
         d.hotkey = vals.hotkey;
-        d.container = vals.container;
         d.whenOpen = vals.whenOpen;
       }
       if (!res.ok) {
@@ -535,7 +426,7 @@ function buildLinkRow(entry, index, total, isDraft) {
       delete rowEl.dataset.draft;
       rowEl.dataset.linkId = st.id;
       rowEl.setAttribute('aria-label', `Quick link ${res.link.name}`);
-      // Entry mirrors the stored link for later container edits.
+      // Entry mirrors the stored link for later edits.
       Object.assign(entry, res.link);
       showErrors({});
       return;
@@ -572,7 +463,7 @@ function buildLinkRow(entry, index, total, isDraft) {
     if (!res.ok) markAllBad(res.errors);
   }
 
-  rowEl.append(upBtn, downBtn, nameInput, urlInput, hotkeyInput, whenOpenSelect, containerInput, removeBtn, errEl);
+  rowEl.append(upBtn, downBtn, nameInput, urlInput, hotkeyInput, whenOpenSelect, removeBtn, errEl);
   return rowEl;
 }
 
@@ -625,7 +516,7 @@ function addDraft() {
     return;
   }
   const key = `draft-${++draftSeq}`;
-  linkDrafts.push({ key, name: '', url: '', hotkey: '', container: null, whenOpen: 'jump' });
+  linkDrafts.push({ key, name: '', url: '', hotkey: '', whenOpen: 'jump' });
   renderConfig();
   const body = document.getElementById('config-body');
   const input = body && body.querySelector('[data-draft] .cfg-link-name');
@@ -738,7 +629,7 @@ function buildCustomThemeSection(cfg) {
     make(
       'p',
       'cfg-hint',
-      'six-digit hex per token \u00b7 tokens you leave alone follow the base \u00b7 container colours follow the built-in default for the base'
+      'six-digit hex per token \u00b7 tokens you leave alone follow the base'
     )
   );
   return section('Custom theme', children);
@@ -1047,9 +938,7 @@ export function renderConfig() {
     customTheme: {
       mode: live.customTheme?.mode === 'light' ? 'light' : 'dark',
       tokens: { ...(live.customTheme?.tokens || {}) }
-    },
-    news: { ...base.news, ...(live.news || {}) },
-    containers: { ...base.containers, ...(live.containers || {}) }
+    }
   };
   const frag = document.createDocumentFragment();
   frag.append(buildGeneralSection(cfg));
@@ -1057,14 +946,6 @@ export function renderConfig() {
   if (customSection) frag.append(customSection);
   frag.append(buildTabsSection(cfg));
   frag.append(buildLinksSection(cfg));
-  for (const builder of extraSections) {
-    try {
-      const node = builder(cfg);
-      if (node) frag.append(node);
-    } catch {
-      // A broken optional section should not take the overlay down.
-    }
-  }
   frag.append(buildDataSection());
   body.replaceChildren(frag);
 }
@@ -1178,7 +1059,17 @@ export async function initConfig() {
 
   const stored = await getStored('config');
   const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
-  if (!stored.config) await setStored({ config: cfg });
+  if (!stored.config) {
+    await setStored({ config: cfg });
+  } else if (JSON.stringify(stored.config) !== JSON.stringify(cfg)) {
+    // v3 migration: persist the cleaned config (no news/containers/container).
+    await setStored({ config: cfg });
+  }
+  try {
+    await browser.storage.local.remove('newsCache');
+  } catch {
+    // legacy news cache cleanup is best effort
+  }
   setState({ config: cfg });
   writeCache({
     ...themeCachePatch(cfg, prefersDarkScheme(), getState().firefoxTheme),

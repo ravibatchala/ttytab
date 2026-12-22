@@ -26,7 +26,6 @@ import {
   dueReadLaterItems,
   reviewDaysFor
 } from './readlater.js';
-import { containerClassFor } from './containers.js';
 import { APP_NAME } from './brand.js';
 import { resolveTheme, TOKEN_KEYS, normalizeThemeChoice, themeCachePatch } from './themes.js';
 
@@ -325,7 +324,7 @@ function renderLinks(state) {
   const links = state.config?.links || [];
   const openIds = new Set(state.openLinkIds || []);
   const sig = JSON.stringify([
-    links.map((l) => [l.id, l.name, l.url, l.hotkey, l.container || '', l.whenOpen || 'jump']),
+    links.map((l) => [l.id, l.name, l.url, l.hotkey, l.whenOpen || 'jump']),
     [...openIds]
   ]);
   if (sig === lastLinksSig) return;
@@ -334,7 +333,6 @@ function renderLinks(state) {
   const frag = document.createDocumentFragment();
   for (const link of links) {
     const btn = make('button', 'ql');
-    if (link.container) btn.classList.add(containerClassFor(link.container));
     btn.type = 'button';
     btn.setAttribute('aria-label', `Open ${link.name} (${link.url}), key ${link.hotkey}`);
     btn.title = link.url;

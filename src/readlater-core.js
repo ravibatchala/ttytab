@@ -63,8 +63,7 @@ export function normalizeSweptSession(session, fallbackTime) {
       .map((t) => ({
         url: String(t.url || ''),
         title: String(t.title || ''),
-        ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {}),
-        ...(t.cookieStoreId ? { cookieStoreId: t.cookieStoreId } : {})
+        ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {})
       }))
   };
   const snoozedUntil = finiteTime(session.snoozedUntil);

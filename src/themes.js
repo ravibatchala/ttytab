@@ -3,7 +3,9 @@
 // Pure module: no DOM, no browser APIs.
 
 export const CUSTOM_KEYS = ['bg', 'panel', 'line', 'text', 'dim', 'accent', 'selected', 'off'];
-export const COLOR_KEYS = [
+// Container colour tokens were removed in v3. Old custom themes may still
+// carry them; validation ignores these names silently.
+export const LEGACY_TOKENS = [
   'c-blue',
   'c-turquoise',
   'c-green',
@@ -13,7 +15,7 @@ export const COLOR_KEYS = [
   'c-pink',
   'c-purple'
 ];
-export const TOKEN_KEYS = [...CUSTOM_KEYS, ...COLOR_KEYS];
+export const TOKEN_KEYS = [...CUSTOM_KEYS];
 
 // A few upstream palette accents/dims fall under WCAG AA on their own
 // surfaces (Catppuccin Latte's orange, its and Nord's/Gruvbox Dark's dim text).
@@ -32,14 +34,6 @@ export const THEMES = {
       accent: '#ff8a3d',
       selected: '#24211d',
       off: '#55534e',
-      'c-blue': '#6aa9ff',
-      'c-turquoise': '#4fd1c5',
-      'c-green': '#5fd08a',
-      'c-yellow': '#e5c07b',
-      'c-orange': '#ff8a3d',
-      'c-red': '#f87171',
-      'c-pink': '#f472b6',
-      'c-purple': '#b794f4'
     }
   },
   'default-light': {
@@ -54,14 +48,6 @@ export const THEMES = {
       accent: '#c2410c',
       selected: '#efede8',
       off: '#b5b2aa',
-      'c-blue': '#1d4ed8',
-      'c-turquoise': '#0e7490',
-      'c-green': '#15803d',
-      'c-yellow': '#a16207',
-      'c-orange': '#c2410c',
-      'c-red': '#b91c1c',
-      'c-pink': '#be185d',
-      'c-purple': '#6d28d9'
     }
   },
   'catppuccin-mocha': {
@@ -76,14 +62,6 @@ export const THEMES = {
       accent: '#fab387',
       selected: '#313244',
       off: '#6c7086',
-      'c-blue': '#89b4fa',
-      'c-turquoise': '#94e2d5',
-      'c-green': '#a6e3a1',
-      'c-yellow': '#f9e2af',
-      'c-orange': '#fab387',
-      'c-red': '#f38ba8',
-      'c-pink': '#f5c2e7',
-      'c-purple': '#cba6f7'
     }
   },
   'catppuccin-latte': {
@@ -98,14 +76,6 @@ export const THEMES = {
       accent: '#b93c08',
       selected: '#dce0e8',
       off: '#9ca0b0',
-      'c-blue': '#1e66f5',
-      'c-turquoise': '#179299',
-      'c-green': '#40a02b',
-      'c-yellow': '#df8e1d',
-      'c-orange': '#fe640b',
-      'c-red': '#d20f39',
-      'c-pink': '#ea76cb',
-      'c-purple': '#8839ef'
     }
   },
   nord: {
@@ -120,14 +90,6 @@ export const THEMES = {
       accent: '#88c0d0',
       selected: '#434c5e',
       off: '#5e687a',
-      'c-blue': '#81a1c1',
-      'c-turquoise': '#8fbcbb',
-      'c-green': '#a3be8c',
-      'c-yellow': '#ebcb8b',
-      'c-orange': '#d08770',
-      'c-red': '#bf616a',
-      'c-pink': '#b48ead',
-      'c-purple': '#b48ead'
     }
   },
   'gruvbox-dark': {
@@ -142,14 +104,6 @@ export const THEMES = {
       accent: '#fe8019',
       selected: '#3c3836',
       off: '#6b6159',
-      'c-blue': '#83a598',
-      'c-turquoise': '#8ec07c',
-      'c-green': '#b8bb26',
-      'c-yellow': '#fabd2f',
-      'c-orange': '#fe8019',
-      'c-red': '#fb4934',
-      'c-pink': '#d3869b',
-      'c-purple': '#d3869b'
     }
   },
   'gruvbox-light': {
@@ -164,14 +118,6 @@ export const THEMES = {
       accent: '#af3a03',
       selected: '#ebdbb2',
       off: '#a29680',
-      'c-blue': '#076678',
-      'c-turquoise': '#427b58',
-      'c-green': '#79740e',
-      'c-yellow': '#b57614',
-      'c-orange': '#af3a03',
-      'c-red': '#9d0006',
-      'c-pink': '#8f3f71',
-      'c-purple': '#8f3f71'
     }
   }
 };
@@ -259,6 +205,7 @@ export function validateCustomTheme(raw, errors) {
     errors.push('customTheme.tokens: must be an object');
   } else {
     for (const [k, v] of Object.entries(rawTokens)) {
+      if (LEGACY_TOKENS.includes(k)) continue;
       if (!CUSTOM_KEYS.includes(k)) errors.push(`customTheme.tokens: unknown token "${k}"`);
       else if (!isHexColor(v)) errors.push(`customTheme.tokens.${k}: must be a 6-digit hex colour`);
       else tokens[k] = v.toLowerCase();

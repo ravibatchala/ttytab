@@ -8,13 +8,13 @@ import { getStored, writeCache } from './storage.js';
 export const WHEN_OPEN_MODES = ['jump', 'exact', 'new'];
 
 export const DEFAULT_LINKS = [
-  { id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g', container: null, whenOpen: 'jump' },
-  { id: 'mail', name: 'mail', url: 'https://mail.google.com', hotkey: 'm', container: null, whenOpen: 'jump' },
-  { id: 'youtube', name: 'youtube', url: 'https://youtube.com', hotkey: 'y', container: null, whenOpen: 'jump' },
-  { id: 'calendar', name: 'calendar', url: 'https://calendar.google.com', hotkey: 'c', container: null, whenOpen: 'jump' },
-  { id: 'drive', name: 'drive', url: 'https://drive.google.com', hotkey: 'd', container: null, whenOpen: 'jump' },
-  { id: 'notion', name: 'notion', url: 'https://notion.so', hotkey: 'n', container: null, whenOpen: 'jump' },
-  { id: 'reddit', name: 'reddit', url: 'https://reddit.com', hotkey: 'r', container: null, whenOpen: 'jump' }
+  { id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g', whenOpen: 'jump' },
+  { id: 'mail', name: 'mail', url: 'https://mail.google.com', hotkey: 'm', whenOpen: 'jump' },
+  { id: 'youtube', name: 'youtube', url: 'https://youtube.com', hotkey: 'y', whenOpen: 'jump' },
+  { id: 'calendar', name: 'calendar', url: 'https://calendar.google.com', hotkey: 'c', whenOpen: 'jump' },
+  { id: 'drive', name: 'drive', url: 'https://drive.google.com', hotkey: 'd', whenOpen: 'jump' },
+  { id: 'notion', name: 'notion', url: 'https://notion.so', hotkey: 'n', whenOpen: 'jump' },
+  { id: 'reddit', name: 'reddit', url: 'https://reddit.com', hotkey: 'r', whenOpen: 'jump' }
 ];
 
 export const WHEN_OPEN_LABELS = {
@@ -84,7 +84,6 @@ export function validateLinkInput(input, allLinks = [], editingId = null) {
   const name = String(input?.name ?? '').trim();
   const urlRaw = String(input?.url ?? '').trim();
   const hotkey = String(input?.hotkey ?? '').trim().toLowerCase();
-  const container = input?.container ? String(input.container) : null;
   const whenOpen = input?.whenOpen == null ? 'jump' : String(input.whenOpen);
 
   if (!name) errors.name = 'name is required';
@@ -114,7 +113,6 @@ export function validateLinkInput(input, allLinks = [], editingId = null) {
       name,
       url,
       hotkey,
-      container,
       whenOpen
     }
   };
@@ -150,9 +148,8 @@ function prefixMatches(url, target) {
 // Find an existing tab that already serves this link. jump (default) matches
 // the origin, plus the path prefix when the link has a non-root path; exact
 // only matches the same normalised URL; new never matches. Current window
-// wins, then most recently accessed. With a container target, only tabs in
-// that cookie store match.
-export function findJumpTarget(link, tabs, currentWindowId = null, cookieStoreId = null, mode = null) {
+// wins, then most recently accessed.
+export function findJumpTarget(link, tabs, currentWindowId = null, mode = null) {
   const target = normalizeLinkUrl(link?.url);
   if (!target) return null;
   const whenOpen = mode || link?.whenOpen || 'jump';
@@ -161,7 +158,6 @@ export function findJumpTarget(link, tabs, currentWindowId = null, cookieStoreId
   const candidates = [];
   for (const tab of tabs || []) {
     if (!tab || !tab.url) continue;
-    if (cookieStoreId && (tab.cookieStoreId || 'firefox-default') !== cookieStoreId) continue;
     const norm = normalizeUrl(tab.url);
     if (!norm) continue;
     const matches = whenOpen === 'exact' ? norm === exactTarget : prefixMatches(norm, target);
@@ -180,81 +176,28 @@ export function findJumpTarget(link, tabs, currentWindowId = null, cookieStoreId
 
 // A link gets the dim dot when a matching tab is already open. "new" links
 // never match, so they never show a dot.
-export function linkHasOpenTab(link, tabs, currentWindowId = null, cookieStoreId = null) {
+export function linkHasOpenTab(link, tabs, currentWindowId = null) {
   if (!link || (link.whenOpen || 'jump') === 'new') return false;
-  return Boolean(findJumpTarget(link, tabs, currentWindowId, cookieStoreId, link.whenOpen || 'jump'));
+  return Boolean(findJumpTarget(link, tabs, currentWindowId, link.whenOpen || 'jump'));
 }
 
-export function openLinkIdsFor(links, tabs, currentWindowId = null, containerResolver = null) {
+export function openLinkIdsFor(links, tabs, currentWindowId = null) {
   const ids = [];
   for (const link of links || []) {
-    let cookieStoreId = null;
-    if (link && link.container && typeof containerResolver === 'function') {
-      try {
-        cookieStoreId = containerResolver(link) || null;
-      } catch {
-        cookieStoreId = null;
-      }
-    }
-    if (linkHasOpenTab(link, tabs, currentWindowId, cookieStoreId)) ids.push(link.id);
+    if (linkHasOpenTab(link, tabs, currentWindowId)) ids.push(link.id);
   }
   return ids;
 }
 
 // --- opening --------------------------------------------------------------
 
-let linkContainerResolver = null;
-
-// containers.js plugs in here: returns a cookieStoreId when the link should
-// open in a container, otherwise null.
-export function setLinkContainerResolver(fn) {
-  linkContainerResolver = typeof fn === 'function' ? fn : null;
-}
-
-function containerForLink(link) {
-  if (!link || !link.container) return null;
-  try {
-    return linkContainerResolver ? linkContainerResolver(link) || null : null;
-  } catch {
-    return null;
-  }
-}
-
-async function createTabIn(options, cookieStoreId) {
-  try {
-    if (cookieStoreId) return await browser.tabs.create({ ...options, cookieStoreId });
-  } catch {
-    // cookies permission missing or the container is gone: fall back below
-  }
-  return browser.tabs.create(options);
-}
-
-async function openInContainerTab(url, cookieStoreId, sourceTabId) {
-  // tabs.create makes the new tab active, so close the caller's tab by id.
-  try {
-    await browser.tabs.create({ url, active: true, cookieStoreId });
-  } catch {
-    return false;
-  }
-  if (sourceTabId != null) {
-    try {
-      await browser.tabs.remove(sourceTabId);
-    } catch {
-      // already gone
-    }
-  }
-  return true;
-}
-
 export async function openLink(link, { forceFresh = false, background = false } = {}) {
   if (!link || !link.url) return;
-  const cfg = getState().config || {};
   const ctx = await currentTabContext();
-  const cookieStoreId = containerForLink(link);
 
   if (background) {
     try {
-      await createTabIn({ url: link.url, active: false }, cookieStoreId);
+      await browser.tabs.create({ url: link.url, active: false });
     } catch {
       // ignore
     }
@@ -270,7 +213,7 @@ export async function openLink(link, { forceFresh = false, background = false } 
     } catch {
       tabs = [];
     }
-    const target = findJumpTarget(link, tabs, ctx.windowId, cookieStoreId, whenOpen);
+    const target = findJumpTarget(link, tabs, ctx.windowId, whenOpen);
     if (target && target.id !== ctx.tabId) {
       try {
         await browser.tabs.update(target.id, { active: true });
@@ -281,12 +224,6 @@ export async function openLink(link, { forceFresh = false, background = false } 
       }
       return;
     }
-  }
-
-  if (cookieStoreId) {
-    // tabs.update cannot move a tab into another container, so open a fresh
-    // tab in it and close this one.
-    if (await openInContainerTab(link.url, cookieStoreId, ctx.tabId)) return;
   }
 
   if (ctx.tabId == null) return;
@@ -323,7 +260,7 @@ let lastTabList = null;
 let lastLinksSig = '';
 
 function linksShape(links) {
-  return JSON.stringify((links || []).map((l) => [l && l.id, l && l.url, l && l.whenOpen, l && l.container]));
+  return JSON.stringify((links || []).map((l) => [l && l.id, l && l.url, l && l.whenOpen]));
 }
 
 async function refreshOpenLinks() {
@@ -334,7 +271,7 @@ async function refreshOpenLinks() {
   }
   const links = getState().config?.links || [];
   lastLinksSig = linksShape(links);
-  const ids = openLinkIdsFor(links, lastTabList, null, containerForLink);
+  const ids = openLinkIdsFor(links, lastTabList);
   const prev = getState().openLinkIds || [];
   if (ids.join('\u0000') !== prev.join('\u0000')) setState({ openLinkIds: ids });
 }
@@ -365,7 +302,7 @@ export function initLinks() {
     const sig = linksShape(state.config?.links);
     if (sig === lastLinksSig || !lastTabList) return;
     lastLinksSig = sig;
-    const ids = openLinkIdsFor(state.config?.links || [], lastTabList, null, containerForLink);
+    const ids = openLinkIdsFor(state.config?.links || [], lastTabList);
     const prev = state.openLinkIds || [];
     if (ids.join('\u0000') !== prev.join('\u0000')) setState({ openLinkIds: ids });
   });
