@@ -4,6 +4,8 @@
   "version": "3.0.0",
   "description": "A keyboard-first new tab that keeps your tabs under control. Everything stays local.",
   "icons": {
+    "16": "icons/icon.svg",
+    "32": "icons/icon.svg",
     "48": "icons/icon.svg",
     "96": "icons/icon.svg"
   },
