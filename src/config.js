@@ -4,7 +4,8 @@
 import { getState, setState, showToast } from './state.js';
 import { getStored, setStored, writeCache, clearCache } from './storage.js';
 import { registerKey } from './keys.js';
-import { registerCommand, refresh as refreshPalette, DEFAULT_BANGS, validateBangsList, getLastHighlightedRow } from './palette.js';
+import { registerCommand, refresh as refreshPalette, getLastHighlightedRow } from './palette.js';
+import { DEFAULT_BANGS, validateBangsList } from './parse.js';
 import {
   DEFAULT_LINKS,
   WHEN_OPEN_MODES,

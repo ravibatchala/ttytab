@@ -11,12 +11,13 @@ import {
   parseSlash,
   urlFromQuery,
   domainOf,
-  isSearchResultUrl
+  isSearchResultUrl,
+  decodeCommandHash
 } from './parse.js';
 import { rankWithBonus, rankAll, isOwnNewTab } from './ranking.js';
 import { calcResult } from './calc.js';
 import { setPaletteHooks, registerKey } from './keys.js';
-import { FOCUS } from './focus.js';
+import { FOCUS, enterInsert } from './focus.js';
 import { writeCache, dismissHintRow } from './storage.js';
 import {
   recentTabs,
@@ -95,16 +96,28 @@ export function namedSessionRow(session, positions) {
   };
 }
 
-export function audioRows(tabs, currentId = null, now = Date.now()) {
-  const list = (Array.isArray(tabs) ? tabs : []).filter((t) => {
+function soundTabs(tabs, currentId = null) {
+  return (Array.isArray(tabs) ? tabs : []).filter((t) => {
     if (!t || isOwnNewTab(t, currentId)) return false;
     const muted = Boolean(t.mutedInfo ? t.mutedInfo.muted : t.muted);
     return muted || Boolean(t.audible);
   });
+}
+
+export function audioRows(tabs, currentId = null, now = Date.now()) {
+  const list = soundTabs(tabs, currentId);
   if (!list.length) {
     return [{ tag: 'cmd', title: 'no tabs are playing sound', note: '', positions: [], kind: 'info', payload: {} }];
   }
   return list.map((t) => tabRow(t, [], now));
+}
+
+export function muteRows(tabs, currentId = null, now = Date.now()) {
+  const list = soundTabs(tabs, currentId);
+  if (!list.length) {
+    return [{ tag: 'cmd', title: 'no tabs are playing sound', note: '', positions: [], kind: 'info', payload: {} }];
+  }
+  return list.map((t) => ({ ...tabRow(t, [], now), kind: 'mute' }));
 }
 
 export function bookmarkRow(bm, positions) {
@@ -179,6 +192,12 @@ const commands = [
     usage: '/audio',
     description: 'List audible or muted tabs',
     build: (arg, src, now) => audioRows(src.tabs, src.currentId, now)
+  },
+  {
+    name: 'mute',
+    usage: '/mute',
+    description: 'List audible or muted tabs; Enter toggles mute',
+    build: (arg, src, now) => muteRows(src.tabs, src.currentId, now)
   },
   {
     name: 'copy',
@@ -786,6 +805,9 @@ export async function openRow(row, { newTab = false } = {}) {
     case 'tab':
       await openTabResult(row.payload);
       break;
+    case 'mute':
+      await toggleTabMuteById(row.payload.id);
+      break;
     case 'named':
       if (namedRestorer && row.payload && row.payload.id) await namedRestorer(row.payload.id);
       break;
@@ -823,12 +845,9 @@ export function clickRow(index) {
   openRow(row, { newTab: false });
 }
 
-async function toggleSelectedMute() {
-  const st = getState();
-  const row = st.rows[st.selected];
-  if (!row || row.kind !== 'tab' || !row.payload || row.payload.id == null) return false;
+async function toggleTabMuteById(id) {
   try {
-    const tab = await browser.tabs.get(row.payload.id);
+    const tab = await browser.tabs.get(id);
     const muted = Boolean(tab && tab.mutedInfo && tab.mutedInfo.muted);
     await browser.tabs.update(tab.id, { muted: !muted });
     const idx = sources.tabs.findIndex((t) => t && t.id === tab.id);
@@ -845,6 +864,13 @@ async function toggleSelectedMute() {
     showToast('could not toggle mute');
     return false;
   }
+}
+
+async function toggleSelectedMute() {
+  const st = getState();
+  const row = st.rows[st.selected];
+  if (!row || row.kind !== 'tab' || !row.payload || row.payload.id == null) return false;
+  return toggleTabMuteById(row.payload.id);
 }
 
 export async function initPalette() {
@@ -874,6 +900,13 @@ export async function initPalette() {
     id: 'cmd-audio',
     display: '/audio',
     label: 'List audible or muted tabs',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerKey({
+    id: 'cmd-mute',
+    display: '/mute',
+    label: 'List audible or muted tabs; Enter toggles mute',
     group: 'Slash commands',
     mode: 'command'
   });
@@ -941,6 +974,18 @@ export async function initPalette() {
   });
 
   update({ resetSelection: false });
+  applyCommandHash();
+  window.addEventListener('hashchange', applyCommandHash);
+}
+
+function applyCommandHash() {
+  if (typeof location === 'undefined' || typeof history === 'undefined') return false;
+  const text = decodeCommandHash(location.hash);
+  if (!text) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  enterInsert();
+  fillPrompt(`/${text}`);
+  return true;
 }
 
 function refreshIfNeeded() {

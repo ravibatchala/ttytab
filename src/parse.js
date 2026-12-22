@@ -6,7 +6,27 @@ export const DEFAULT_BANGS = [
   { prefix: 'yt', name: 'YouTube', template: 'https://www.youtube.com/results?search_query={q}' },
   { prefix: 'gh', name: 'GitHub', template: 'https://github.com/search?q={q}' },
   { prefix: 'w', name: 'Wikipedia', template: 'https://en.wikipedia.org/wiki/Special:Search?search={q}' },
-  { prefix: 'mdn', name: 'MDN', template: 'https://developer.mozilla.org/en-US/search?q={q}' }
+  { prefix: 'mdn', name: 'MDN', template: 'https://developer.mozilla.org/en-US/search?q={q}' },
+  { prefix: 'x', name: 'X', template: 'https://x.com/search?q={q}' }
+];
+
+export const OMNIBOX_HINT =
+  'ttytab: search your tabs, or try yt, gh, x, w, mdn, or a command like park';
+
+export const OMNIBOX_COMMAND_WORDS = [
+  'park',
+  'save',
+  'sweep',
+  'dupe',
+  'discard',
+  'group',
+  'copy',
+  'read',
+  'theme',
+  'audio',
+  'mute',
+  'link',
+  'config'
 ];
 
 export function domainOf(url) {
@@ -143,4 +163,100 @@ export function parseSlash(raw) {
   const name = rest.slice(0, idx).toLowerCase();
   const arg = rest.slice(idx + 1).trim();
   return { name, arg, hasArg: true };
+}
+
+
+// Upgrade helper: add the new x bang only when no x prefix already exists.
+export function withXBang(bangs) {
+  if (!Array.isArray(bangs)) return bangs;
+  if (bangs.some((b) => b && b.prefix === 'x')) return bangs;
+  const x = DEFAULT_BANGS.find((b) => b.prefix === 'x');
+  return [...bangs, { ...x }];
+}
+
+// Firefox 162 treats omnibox descriptions as plain text (it escapes markup
+// itself and only adds its own match highlighting). Keep this identity so
+// titles containing &, < or > render literally instead of as &amp; / &lt;.
+export function escapeOmniboxText(value) {
+  return String(value ?? '');
+}
+
+// Address-bar input after the tt keyword. First word rules:
+// empty -> recent tabs; enabled bang + non-empty term -> bang search;
+// command word -> command suggestion (never executed from here); else search.
+export function parseOmniboxInput(text, bangs = DEFAULT_BANGS, bangsEnabled = true) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return { kind: 'empty', text: '' };
+  const bang = matchBang(trimmed, bangs, bangsEnabled);
+  if (bang) {
+    const url = bangUrl(bang.bang, bang.term);
+    return {
+      kind: 'bang',
+      prefix: bang.prefix,
+      term: bang.term,
+      bang: bang.bang,
+      url,
+      title: `Search ${bang.bang.name} for '${bang.term}'`
+    };
+  }
+  const m = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  const word = (m ? m[1] : trimmed).toLowerCase();
+  const rest = m && m[2] ? m[2].trim() : '';
+  if (OMNIBOX_COMMAND_WORDS.includes(word)) {
+    const command = rest ? `${word} ${rest}` : word;
+    return {
+      kind: 'command',
+      word,
+      command,
+      title: `Run /${command} in ttytab`
+    };
+  }
+  return { kind: 'search', text: trimmed };
+}
+
+export function encodeTabContent(id) {
+  return `tab:${id}`;
+}
+
+export function encodeUrlContent(url) {
+  return `url:${url}`;
+}
+
+export function encodeCmdContent(command) {
+  return `cmd:${command}`;
+}
+
+// Web-search rows use an explicit search: prefix so they are not mistaken for
+// the URL bar's own duplicate of the typed text; plain text still falls back
+// to search in decodeOmniboxContent.
+export function encodeSearchContent(text) {
+  return `search:${text}`;
+}
+
+export function decodeOmniboxContent(content) {
+  const s = String(content ?? '');
+  if (s.startsWith('tab:')) {
+    const raw = s.slice(4);
+    const n = Number(raw);
+    return { type: 'tab', id: raw !== '' && Number.isFinite(n) && String(n) === raw ? n : raw };
+  }
+  if (s.startsWith('url:')) return { type: 'url', url: s.slice(4) };
+  if (s.startsWith('cmd:')) return { type: 'cmd', text: s.slice(4) };
+  if (s.startsWith('search:')) return { type: 'search', text: s.slice(7) };
+  return { type: 'search', text: s };
+}
+
+export function commandHash(command) {
+  return `#cmd=${encodeURIComponent(String(command ?? ''))}`;
+}
+
+export function decodeCommandHash(hash) {
+  const s = String(hash ?? '');
+  if (!s.startsWith('#cmd=')) return null;
+  try {
+    const text = decodeURIComponent(s.slice(5));
+    return text || null;
+  } catch {
+    return null;
+  }
 }

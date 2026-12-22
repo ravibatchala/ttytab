@@ -14,8 +14,9 @@ What it does:
 
 - **Continue.** Recently closed windows and parked sessions, newest first, with `1`, `2`, `3` to restore. The extension's own pages and search-result pages clutter are filtered out.
 - **Command palette.** Press `/` to search open tabs, bookmarks, history and named sessions. Live arithmetic gives a `= value` row; a URL or domain gives an `open <url>` row. Recent tabs appear instantly on an empty prompt, preselected so `/` then Enter jumps to where you were.
-- **Bangs.** Short search prefixes: `yt cats`, `gh tabs`, `w firefox`, `mdn fetch`, editable in config or raw JSON and switchable off.
-- **Tab rows.** Open-tab rows show idle age and text audio tags (`[snd]`, `[muted]`); Alt+Enter toggles mute, and `/audio` lists audible and muted tabs.
+- **Bangs.** Short search prefixes: `yt cats`, `gh tabs`, `w firefox`, `mdn fetch`, `x firefox`, editable in config or raw JSON and switchable off.
+- **Address bar (`tt`).** Type `tt ` in Firefox’s address bar on any page: `tt yt ambient`, `tt gh react`, `tt x firefox`, `tt auth` (finds matching tabs and bookmarks), or `tt park design` (opens ttytab with `/park design` ready to confirm). The omnibox keyword is fixed to exactly one key, `tt`, at install time; it cannot be renamed in settings and cannot also be `yt`/`gh` ambient (bare bangs remain inside the new-tab palette). Suggestions are plain text rows; commands never run from the address bar until you press Enter in ttytab.
+- **Tab rows.** Open-tab rows show idle age and text audio tags (`[snd]`, `[muted]`); Alt+Enter toggles mute, `/audio` lists audible and muted tabs (Enter jumps), and `/mute` lists them to toggle mute with Enter.
 - **Copy, park, save and link.** `/copy` copies the highlighted row as a Markdown link, `/copy all` copies every tab in the window as a Markdown list, `/park [name]` moves unpinned tabs into a session, `/save <name>` stores a named session, and `/link` opens the quick-link editor prefilled from the highlighted tab.
 - **Tab debt.** `s` sweeps stale tabs into a reversible session with 10-second undo. `/dupe` closes duplicate copies, keeping one per group. `/discard` unloads stale tabs without closing them. `/group` groups tabs by site when Firefox supports tab groups.
 - **Undo everything destructive.** One `u` undoes the last sweep, duplicate close, park, group, read-later drop or removal.
@@ -31,7 +32,7 @@ Keymap at a glance:
 - Quick links: `g` github · `m` mail · `y` youtube · `c` calendar · `d` drive · `n` notion · `r` reddit (editable)
 - Read later drawer: `k` keep · `x` drop · `z` snooze · `u` undo
 - Palette: `Alt+Enter` mute the selected tab · `Shift+Enter` open in a new tab
-- Slash commands: `/tabs` `/hist` `/bm` `/audio` `/copy` `/park` `/save` `/link` `/read` `/read archive` `/sweep` `/dupe` `/discard` `/group` (when supported) `/theme` `/config`
+- Slash commands: `/tabs` `/hist` `/bm` `/audio` `/mute` `/copy` `/park` `/save` `/link` `/read` `/read archive` `/sweep` `/dupe` `/discard` `/group` (when supported) `/theme` `/config`
 
 Permissions, and only what they are used for:
 
