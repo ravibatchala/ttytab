@@ -979,8 +979,10 @@ body {
 }
 
 .cfg-number {
-  width: 5ch;
-  text-align: right;
+  /* Leave room for the native spinner so the value stays readable. */
+  width: 10ch;
+  padding-right: 4px;
+  text-align: left;
 }
 
 .cfg-textarea {

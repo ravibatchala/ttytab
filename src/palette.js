@@ -1,10 +1,11 @@
 // Command palette: fuzzy search over tabs, bookmarks and history, inline
 // calculator, URL opens and slash commands. Row building is pure.
 
-import { getState, setState, showToast } from './state.js';
+import { getState, setState, showToast, subscribe } from './state.js';
 import { rank } from './fuzzy.js';
 import { calcResult } from './calc.js';
 import { setPaletteHooks, registerKey } from './keys.js';
+import { FOCUS } from './focus.js';
 import { writeCache, dismissHintRow } from './storage.js';
 import {
   recentTabs,
@@ -325,6 +326,13 @@ export function getCommands() {
 // Split a slash command on the first space only. The command token is
 // case-insensitive; the argument keeps internal spaces and case, trimmed at
 // the ends only.
+// Recent tabs on an empty input open only while the prompt is in INSERT;
+// boot-seeded rows stay hidden until the user enters INSERT.
+export function shouldOpenPalette(query, rowCount, focus) {
+  const q = String(query ?? '').trim();
+  return rowCount > 0 && (Boolean(q) || focus === FOCUS.INSERT);
+}
+
 export function parseSlash(raw) {
   const trimmed = String(raw ?? '').replace(/^\s+/, '');
   if (!trimmed.startsWith('/')) return null;
@@ -620,7 +628,7 @@ function update({ resetSelection = true } = {}) {
       namedSessions: st.namedSessions || []
     });
   }
-  const paletteOpen = rows.length > 0;
+  const paletteOpen = shouldOpenPalette(st.query, rows.length, st.focus);
   let selected = resetSelection ? 0 : st.selected;
   if (selected >= rows.length) selected = Math.max(rows.length - 1, 0);
   if (!q.startsWith('/') && rows.length && rows[selected]) lastHighlightRow = rows[selected];
@@ -1044,6 +1052,17 @@ export async function initPalette() {
   } catch {
     // listener registration is best effort
   }
+
+  let lastFocus = getState().focus;
+  subscribe((state) => {
+    if (state.focus === lastFocus) return;
+    lastFocus = state.focus;
+    if (state.focus === FOCUS.INSERT) {
+      update({ resetSelection: false });
+    } else if (state.paletteOpen && !String(state.query ?? '').trim()) {
+      setState({ paletteOpen: false, paletteFoot: '' });
+    }
+  });
 
   update({ resetSelection: false });
 }

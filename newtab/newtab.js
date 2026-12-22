@@ -12,7 +12,6 @@ import { readCache, readHintDismissed, recordHintOpen } from '../src/storage.js'
 import { setState } from '../src/state.js';
 import { normalizeThemeChoice, TOKEN_KEYS, isHexColor } from '../src/themes.js';
 import { readCacheEntries, recentRows } from '../src/recents.js';
-import { PALETTE_FOOTER } from '../src/palette.js';
 
 const startedAt = performance.now();
 
@@ -85,8 +84,6 @@ if (Array.isArray(cache?.recents)) {
   if (rows.length) {
     seed.rows = rows;
     seed.rowsLabel = 'recent tabs';
-    seed.paletteOpen = true;
-    seed.paletteFoot = PALETTE_FOOTER;
   }
 }
 
