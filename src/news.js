@@ -242,9 +242,13 @@ let lastAttempt = 0;
 let feedDraftActive = false;
 let feedDraftInput = null;
 
+const FEED_TIMEOUT = 10000;
+
 async function loadFeed(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FEED_TIMEOUT);
   try {
-    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'follow' });
+    const res = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'follow', signal: controller.signal });
     if (!res.ok) return { items: [], failed: true };
     const text = await res.text();
     if (!text || text.length > MAX_FEED_BYTES) return { items: [], failed: true };
@@ -252,6 +256,8 @@ async function loadFeed(url) {
     return { items, failed: false };
   } catch {
     return { items: [], failed: true };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
