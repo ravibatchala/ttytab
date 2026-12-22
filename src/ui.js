@@ -1,7 +1,7 @@
 import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
-import { openConfigOverlay } from './config.js';
+import { openConfigOverlay, renderConfig } from './config.js';
 import { restoreSlot, relativeTime } from './sessions.js';
 import { undoLast, sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
@@ -28,7 +28,7 @@ import {
 } from './readlater.js';
 import { containerClassFor } from './containers.js';
 import { APP_NAME } from './brand.js';
-import { resolveTheme, TOKEN_KEYS } from './themes.js';
+import { resolveTheme, TOKEN_KEYS, normalizeThemeChoice, themeCachePatch } from './themes.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -67,13 +67,51 @@ export function applyTokens(resolved) {
 // Accepts a theme choice from config (auto, a built-in id or custom), or a
 // pre-resolved palette from the synchronous cache. Legacy v1 dark/light values
 // still resolve to the default themes.
-export function applyTheme(theme, custom = null) {
+export function applyTheme(theme, custom = null, firefoxTheme = null) {
   const resolved =
     theme && typeof theme === 'object' && theme.tokens
       ? theme
-      : resolveTheme(theme || 'auto', { custom, prefersDark: prefersDark() });
+      : resolveTheme(theme || 'auto', { custom, prefersDark: prefersDark(), firefoxTheme });
   applyTokens(resolved);
   return resolved;
+}
+
+// --- follow Firefox theme -------------------------------------------------
+
+let lastThemeChoice;
+let firefoxFetchSeq = 0;
+
+// Read the current Firefox theme, apply its tokens and refresh the render
+// cache so the next open paints from cache before this async call resolves.
+export async function refreshFirefoxTheme() {
+  if (typeof browser === 'undefined' || !browser.theme || typeof browser.theme.getCurrent !== 'function') return null;
+  const seq = ++firefoxFetchSeq;
+  let current = {};
+  try {
+    current = (await browser.theme.getCurrent()) || {};
+  } catch {
+    current = {};
+  }
+  if (seq !== firefoxFetchSeq) return current;
+  setState({ firefoxTheme: current });
+  const st = getState();
+  if (st.config) {
+    writeCache({
+      ...themeCachePatch(st.config, prefersDark(), current),
+      clock12h: st.config.clock12h,
+      links: st.config.links
+    });
+  }
+  const dialog = document.getElementById('config-dialog');
+  if (dialog && dialog.open) renderConfig();
+  return current;
+}
+
+function syncFirefoxTheme(state) {
+  const choice = normalizeThemeChoice(state.config?.theme);
+  if (choice === lastThemeChoice) return;
+  lastThemeChoice = choice;
+  if (choice === 'firefox') refreshFirefoxTheme();
 }
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -769,7 +807,8 @@ function wirePromptInteractions() {
 }
 
 function render(state) {
-  if (state.config) applyTheme(state.config.theme, state.config.customTheme);
+  if (state.config) applyTheme(state.config.theme, state.config.customTheme, state.firefoxTheme);
+  syncFirefoxTheme(state);
   const want12 = Boolean(state.config?.clock12h);
   if (want12 !== clockMode12) {
     clockMode12 = want12;
@@ -800,10 +839,22 @@ export function initUI() {
   if (typeof matchMedia === 'function') {
     const mq = matchMedia('(prefers-color-scheme: light)');
     const onChange = () => {
-      const cfg = getState().config;
-      if (cfg && cfg.theme === 'auto') applyTheme('auto');
+      const state = getState();
+      const cfg = state.config;
+      if (cfg && (cfg.theme === 'auto' || cfg.theme === 'firefox')) {
+        applyTheme(cfg.theme, cfg.customTheme, state.firefoxTheme);
+      }
     };
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
     else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+  }
+  if (typeof browser !== 'undefined' && browser.theme && browser.theme.onUpdated?.addListener) {
+    try {
+      browser.theme.onUpdated.addListener(() => {
+        if (getState().config?.theme === 'firefox') refreshFirefoxTheme();
+      });
+    } catch {
+      // Theme updates are best effort when the API is unavailable.
+    }
   }
 }

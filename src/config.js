@@ -145,7 +145,7 @@ export function validateConfig(raw) {
   }
 
   if (raw.version !== undefined && raw.version !== 1) errors.push('version: must be 1');
-  if (!THEME_CHOICES.includes(raw.theme)) errors.push('theme: must be auto, a theme id or custom');
+  if (!THEME_CHOICES.includes(raw.theme)) errors.push('theme: must be auto, a theme id, firefox or custom');
   const customTheme = validateCustomTheme(raw.customTheme, errors);
   if (typeof raw.clock12h !== 'boolean') errors.push('clock12h: must be true or false');
   if (!isIntIn(raw.staleDays, 1, 30)) errors.push('staleDays: must be a whole number from 1 to 30');
@@ -241,9 +241,16 @@ export function coerceConfig(raw) {
   return out;
 }
 
+const prefersDarkScheme = () =>
+  typeof matchMedia === 'function' ? !matchMedia('(prefers-color-scheme: light)').matches : true;
+
 export function applyConfig(config) {
   setState({ config });
-  writeCache({ ...themeCachePatch(config), clock12h: config.clock12h, links: config.links });
+  writeCache({
+    ...themeCachePatch(config, prefersDarkScheme(), getState().firefoxTheme),
+    clock12h: config.clock12h,
+    links: config.links
+  });
   setStored({ config });
   refreshCounts();
   refreshContinue();
@@ -660,7 +667,11 @@ function buildLinksSection(cfg) {
 // --- general / tabs / data sections --------------------------------------
 
 function buildThemeSwatches(cfg) {
-  const resolved = resolveTheme(cfg.theme, { custom: cfg.customTheme });
+  const resolved = resolveTheme(cfg.theme, {
+    custom: cfg.customTheme,
+    prefersDark: prefersDarkScheme(),
+    firefoxTheme: getState().firefoxTheme
+  });
   const squares = [
     ['bg', 'background'],
     ['panel', 'panel'],
@@ -738,7 +749,14 @@ function buildGeneralSection(cfg) {
     [
       ...THEME_CHOICES.map((id) => ({
         value: id,
-        label: id === 'auto' ? 'auto (follow system)' : id === 'custom' ? 'custom' : THEMES[id].name
+        label:
+          id === 'auto'
+            ? 'auto (follow system)'
+            : id === 'firefox'
+              ? 'follow firefox theme'
+              : id === 'custom'
+                ? 'custom'
+                : THEMES[id].name
       }))
     ],
     cfg.theme,
@@ -757,6 +775,16 @@ function buildGeneralSection(cfg) {
   );
   const themeField = make('div', 'cfg-theme-field');
   themeField.append(theme, buildThemeSwatches(cfg));
+  const resolved = resolveTheme(cfg.theme, {
+    custom: cfg.customTheme,
+    prefersDark: prefersDarkScheme(),
+    firefoxTheme: getState().firefoxTheme
+  });
+  if (cfg.theme === 'firefox' && resolved.note) {
+    const note = make('p', 'cfg-hint cfg-note', resolved.note);
+    note.setAttribute('role', 'status');
+    themeField.append(note);
+  }
   return section('General', [
     row('theme', themeField),
     row('clock', clock)
@@ -776,7 +804,7 @@ export function applyThemeCommand(arg) {
   if (!raw) {
     const next = nextThemeChoice(cfg.theme);
     updateConfig((c) => { c.theme = next; });
-    const label = next === 'auto' ? 'auto' : THEMES[next].name;
+    const label = themeLabel(next);
     showToast(`theme: ${label}`);
     return next;
   }
@@ -785,8 +813,15 @@ export function applyThemeCommand(arg) {
     return null;
   }
   updateConfig((c) => { c.theme = raw; });
-  showToast(`theme: ${raw === 'auto' ? 'auto' : raw === 'custom' ? 'custom' : THEMES[raw].name}`);
+  showToast(`theme: ${themeLabel(raw)}`);
   return raw;
+}
+
+function themeLabel(id) {
+  if (id === 'auto') return 'auto';
+  if (id === 'custom') return 'custom';
+  if (id === 'firefox') return 'follow firefox theme';
+  return THEMES[id]?.name || id;
 }
 
 function buildTabsSection(cfg) {
@@ -992,7 +1027,7 @@ function applyRawJson() {
   showToast('config applied');
 }
 
-function renderConfig() {
+export function renderConfig() {
   const body = document.getElementById('config-body');
   if (!body) return;
   if (rawMode) {
@@ -1105,7 +1140,7 @@ export async function initConfig() {
       const current = getState().config?.theme || 'auto';
       const q = String(arg ?? '').trim().toLowerCase();
       const ids = THEME_CHOICES.filter(
-        (id) => !q || id.startsWith(q) || (THEMES[id]?.name || 'auto').toLowerCase().includes(q)
+        (id) => !q || id.startsWith(q) || themeLabel(id).toLowerCase().includes(q)
       );
       if (!ids.length) {
         return [{ tag: 'cmd', title: 'no matching theme', note: THEME_CHOICES.join(' '), positions: [], kind: 'info', payload: {} }];
@@ -1113,9 +1148,7 @@ export async function initConfig() {
       return ids.map((id) => ({
         tag: 'cmd',
         title: id === 'auto' ? '/theme auto' : `/theme ${id}`,
-        note:
-          (id === 'auto' ? 'auto (follow system)' : id === 'custom' ? 'custom colours' : THEMES[id].name) +
-          (current === id ? ' \u00b7 current' : ''),
+        note: (id === 'auto' ? 'auto (follow system)' : themeLabel(id)) + (current === id ? ' \u00b7 current' : ''),
         positions: [],
         kind: 'run',
         payload: { name: 'theme', arg: id }
@@ -1147,5 +1180,9 @@ export async function initConfig() {
   const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
   if (!stored.config) await setStored({ config: cfg });
   setState({ config: cfg });
-  writeCache({ ...themeCachePatch(cfg), clock12h: cfg.clock12h, links: cfg.links });
+  writeCache({
+    ...themeCachePatch(cfg, prefersDarkScheme(), getState().firefoxTheme),
+    clock12h: cfg.clock12h,
+    links: cfg.links
+  });
 }

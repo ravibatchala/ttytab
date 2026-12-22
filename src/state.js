@@ -9,6 +9,7 @@ const state = {
   paletteOpen: false,
   paletteFoot: '',
   config: null,
+  firefoxTheme: null,
   today: '',
   todayEditing: false,
   counts: { tabs: 0, stale: 0, dupes: 0 },

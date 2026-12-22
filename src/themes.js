@@ -177,14 +177,16 @@ export const THEMES = {
 };
 
 export const THEME_IDS = Object.keys(THEMES);
-export const THEME_CHOICES = ['auto', ...THEME_IDS, 'custom'];
+export const FIREFOX_THEME = 'firefox';
+export const THEME_CHOICES = ['auto', ...THEME_IDS, FIREFOX_THEME, 'custom'];
+export const FIREFOX_FALLBACK_NOTE = 'this firefox theme is not readable here; using auto';
 
 export function isHexColor(value) {
   return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
 }
 
 export function defaultModeFor(theme, prefersDark = true) {
-  if (theme === 'auto') return prefersDark ? 'dark' : 'light';
+  if (theme === 'auto' || theme === FIREFOX_THEME) return prefersDark ? 'dark' : 'light';
   if (typeof theme === 'string' && theme.startsWith('default-light')) return 'light';
   return THEMES[theme]?.mode || 'dark';
 }
@@ -194,7 +196,7 @@ export function defaultModeFor(theme, prefersDark = true) {
 export function normalizeThemeChoice(theme) {
   if (theme === 'dark') return 'default-dark';
   if (theme === 'light') return 'default-light';
-  if (theme === 'auto' || theme === 'custom' || THEMES[theme]) return theme;
+  if (theme === 'auto' || theme === FIREFOX_THEME || theme === 'custom' || THEMES[theme]) return theme;
   return 'auto';
 }
 
@@ -210,8 +212,19 @@ export function validCustomTokens(tokens) {
 // Resolve any stored theme value into a concrete palette. Auto maps to the
 // default light or dark palette, custom merges over the defaults for its mode
 // so a half-filled token map still paints every surface.
-export function resolveTheme(theme, { custom = null, prefersDark = true } = {}) {
+export function resolveTheme(theme, { custom = null, prefersDark = true, firefoxTheme = null } = {}) {
   const choice = normalizeThemeChoice(theme);
+  if (choice === FIREFOX_THEME) {
+    const ff = resolveFirefoxTheme(firefoxTheme, { prefersDark });
+    return {
+      id: FIREFOX_THEME,
+      name: 'Follow Firefox theme',
+      mode: ff.mode,
+      tokens: ff.tokens,
+      fallback: ff.fallback,
+      note: ff.note
+    };
+  }
   if (choice === 'custom') {
     const mode = custom && custom.mode === 'light' ? 'light' : 'dark';
     const baseId = mode === 'light' ? 'default-light' : 'default-dark';
@@ -254,13 +267,194 @@ export function validateCustomTheme(raw, errors) {
   return { mode, tokens };
 }
 
-export function themeCachePatch(config, prefersDark = true) {
+// --- follow Firefox theme -------------------------------------------------
+
+function clampByte(n) {
+  return Math.min(255, Math.max(0, Math.round(n)));
+}
+
+function parseCssNumber(text) {
+  if (typeof text !== 'string') return null;
+  const s = text.trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)%?$/.test(s)) return null;
+  const pct = s.endsWith('%');
+  const n = parseFloat(s);
+  if (!Number.isFinite(n)) return null;
+  return pct ? (n / 100) * 255 : n;
+}
+
+// Firefox theme colours arrive as hex, rgb()/rgba() CSS strings or 0-255 /
+// 0-1 numeric arrays. Return { r, g, b, a } or null; alpha below 1 is treated
+// as missing by the theme resolver.
+export function parseThemeColor(value) {
+  if (Array.isArray(value)) {
+    if (value.length !== 3 && value.length !== 4) return null;
+    if (!value.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+    const scale = value.some((n) => n > 1) ? 1 : 255;
+    const a = value.length === 4 ? Math.min(1, Math.max(0, value[3])) : 1;
+    return {
+      r: clampByte(value[0] * scale),
+      g: clampByte(value[1] * scale),
+      b: clampByte(value[2] * scale),
+      a
+    };
+  }
+  if (typeof value !== 'string') return null;
+  const s = value.trim().toLowerCase();
+  const hex = /^#([0-9a-f]+)$/.exec(s);
+  if (hex) {
+    const h = hex[1];
+    if (h.length === 3 || h.length === 4) {
+      return {
+        r: parseInt(h[0] + h[0], 16),
+        g: parseInt(h[1] + h[1], 16),
+        b: parseInt(h[2] + h[2], 16),
+        a: h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1
+      };
+    }
+    if (h.length === 6 || h.length === 8) {
+      return {
+        r: parseInt(h.slice(0, 2), 16),
+        g: parseInt(h.slice(2, 4), 16),
+        b: parseInt(h.slice(4, 6), 16),
+        a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1
+      };
+    }
+    return null;
+  }
+  const fn = /^rgba?\(([^)]+)\)$/.exec(s);
+  if (!fn) return null;
+  const inner = fn[1].trim();
+  let parts;
+  if (inner.includes(',')) {
+    parts = inner.split(',').map((p) => p.trim());
+    if (parts.length !== 3 && parts.length !== 4) return null;
+  } else {
+    const chunks = inner.split('/').map((p) => p.trim());
+    if (chunks.length > 2) return null;
+    parts = chunks[0].split(/\s+/);
+    if (chunks[1]) parts.push(chunks[1]);
+    if (parts.length !== 3 && parts.length !== 4) return null;
+  }
+  const r = parseCssNumber(parts[0]);
+  const g = parseCssNumber(parts[1]);
+  const b = parseCssNumber(parts[2]);
+  if (r == null || g == null || b == null) return null;
+  let a = 1;
+  if (parts.length === 4) {
+    const raw = parts[3].trim();
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)%?$/.test(raw)) return null;
+    const n = parseFloat(raw);
+    if (!Number.isFinite(n)) return null;
+    a = raw.endsWith('%') ? n / 100 : n;
+  }
+  return { r: clampByte(r), g: clampByte(g), b: clampByte(b), a: Math.min(1, Math.max(0, a)) };
+}
+
+export function colorToHex(color) {
+  if (!color || !Number.isFinite(color.r) || !Number.isFinite(color.g) || !Number.isFinite(color.b)) return null;
+  return (
+    '#' +
+    [color.r, color.g, color.b]
+      .map((v) => clampByte(v).toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+function opaqueHex(value) {
+  const c = parseThemeColor(value);
+  return c && c.a >= 1 ? colorToHex(c) : null;
+}
+
+function mixRgb(a, b, t) {
+  return {
+    r: a.r + (b.r - a.r) * t,
+    g: a.g + (b.g - a.g) * t,
+    b: a.b + (b.b - a.b) * t
+  };
+}
+
+// Mix two opaque hex colours; t is the fraction of the second colour.
+export function mixHex(a, b, t) {
+  const ca = opaqueHex(a);
+  const cb = opaqueHex(b);
+  if (!ca || !cb) return null;
+  const rgb = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  };
+  const at = Math.min(1, Math.max(0, Number(t)));
+  return colorToHex(mixRgb(rgb(ca), rgb(cb), at));
+}
+
+// Move a foreground colour toward text in 1% steps until it reaches 4.5:1 on
+// the background. Text itself already passes, so this always terminates.
+function ensureContrast(foreground, background, text, min = 4.5) {
+  if ((contrastRatio(foreground, background) ?? 0) >= min) return foreground;
+  const start = parseThemeColor(foreground);
+  const target = parseThemeColor(text);
+  if (!start || !target) return text;
+  for (let step = 1; step <= 100; step++) {
+    const candidate = colorToHex(mixRgb(start, target, step / 100));
+    if ((contrastRatio(candidate, background) ?? 0) >= min) return candidate;
+  }
+  return text;
+}
+
+// Resolve browser.theme.getCurrent() to page tokens. An empty object behaves
+// exactly like auto; unreadable text falls back to auto with a config note.
+export function resolveFirefoxTheme(theme, { prefersDark = true } = {}) {
+  const autoId = prefersDark ? 'default-dark' : 'default-light';
+  const auto = { mode: THEMES[autoId].mode, tokens: { ...THEMES[autoId].tokens }, fallback: false, note: '' };
+  const colors =
+    theme && typeof theme === 'object'
+      ? theme.colors && typeof theme.colors === 'object' && !Array.isArray(theme.colors)
+        ? theme.colors
+        : ['ntp_background', 'toolbar', 'frame', 'ntp_text', 'toolbar_text', 'tab_line'].some((k) => k in theme)
+          ? theme
+          : null
+      : null;
+  if (!colors) return auto;
+
+  const pick = (keys) => {
+    for (const key of keys) {
+      const hex = opaqueHex(colors[key]);
+      if (hex) return hex;
+    }
+    return null;
+  };
+  const bg = pick(['ntp_background', 'toolbar', 'frame']);
+  const text = pick(['ntp_text', 'toolbar_text']);
+  if (!bg || !text) return auto;
+
+  if ((contrastRatio(text, bg) ?? 0) < 4.5) {
+    return { ...auto, fallback: true, note: FIREFOX_FALLBACK_NOTE };
+  }
+
+  const lum = relativeLuminance(bg);
+  const mode = lum != null && lum > 0.5 ? 'light' : 'dark';
+  const modeDefaults = THEMES[mode === 'light' ? 'default-light' : 'default-dark'].tokens;
+  const accent = ensureContrast(pick(['tab_line']) || modeDefaults.accent, bg, text);
+  const dim = ensureContrast(mixHex(text, bg, 0.35), bg, text);
+  const tokens = { ...modeDefaults };
+  tokens.bg = bg;
+  tokens.panel = mixHex(bg, text, 0.06);
+  tokens.line = mixHex(bg, text, 0.14);
+  tokens.text = text;
+  tokens.dim = dim;
+  tokens.accent = accent;
+  tokens.selected = mixHex(bg, text, 0.1);
+  tokens.off = mixHex(text, bg, 0.7);
+  return { mode, tokens, fallback: false, note: '' };
+}
+
+export function themeCachePatch(config, prefersDark = true, firefoxTheme = null) {
   const theme = normalizeThemeChoice(config?.theme);
   const custom = config?.customTheme || { mode: 'dark', tokens: {} };
   return {
     theme,
     customTheme: custom,
-    themeResolved: resolveTheme(theme, { custom, prefersDark })
+    themeResolved: resolveTheme(theme, { custom, prefersDark, firefoxTheme })
   };
 }
 
