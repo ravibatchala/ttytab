@@ -62,6 +62,12 @@ export function staleTabs(tabs, { now = Date.now(), staleDays = 3, scope = 'wind
   });
 }
 
+// /discard unloads the same stale set, skipping tabs that are already
+// discarded (unloaded) so the count only includes tabs that actually change.
+export function discardableTabs(tabs, options = {}) {
+  return staleTabs(tabs, options).filter((t) => !t.discarded);
+}
+
 export function duplicateGroups(tabs, { scope = 'window', windowId = null } = {}) {
   if (!Array.isArray(tabs)) return [];
   const groups = new Map();
@@ -341,6 +347,50 @@ export async function closeDuplicates() {
   return toClose.length;
 }
 
+// Unload stale tabs from memory without closing them. No undo: the tabs stay
+// in the tab strip and reload on their next visit.
+export async function discardStale() {
+  const cfg = getState().config || {};
+  const ctx = await currentTabContext();
+  const windowId = ctx.windowId ?? currentWindowId;
+  const scope = cfg.tabScope === 'all' ? 'all' : 'window';
+  let tabs = [];
+  try {
+    tabs = (await browser.tabs.query({})) || [];
+  } catch {
+    tabs = [];
+  }
+
+  const discardable = discardableTabs(tabs, {
+    now: Date.now(),
+    staleDays: Number.isFinite(cfg.staleDays) ? cfg.staleDays : 3,
+    scope,
+    windowId
+  });
+
+  if (!discardable.length) {
+    showToast('nothing to unload');
+    return 0;
+  }
+
+  let unloaded = 0;
+  for (const tab of discardable) {
+    try {
+      await browser.tabs.discard(tab.id);
+      unloaded++;
+    } catch {
+      // The tab may have become active or closed in the meantime.
+    }
+  }
+  if (!unloaded) {
+    showToast('nothing to unload');
+    return 0;
+  }
+  showToast(`unloaded ${unloaded} tabs`);
+  await refreshCounts();
+  return unloaded;
+}
+
 export function initTabDebtKeys() {
   registerKey({
     id: 'sweep',
@@ -371,6 +421,19 @@ export function initTabDebtKeys() {
     usage: '/dupe',
     description: 'Close duplicate tabs, keeping one per group',
     run: () => closeDuplicates()
+  });
+  registerCommand({
+    name: 'discard',
+    usage: '/discard',
+    description: 'Unload stale tabs without closing them',
+    run: () => discardStale()
+  });
+  registerKey({
+    id: 'cmd-discard',
+    display: '/discard',
+    label: 'Unload stale tabs without closing them',
+    group: 'Slash commands',
+    mode: 'command'
   });
 }
 
