@@ -94,14 +94,20 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   const singles = [];
 
   for (const s of recentClosed) {
-    if (!s || !s.id) continue;
+    if (!s) continue;
     const time = s.lastModified || now;
+    // Firefox exposes the restore handle as sessionId on the window or tab;
+    // older fixtures and Chrome-style data carry it as a top-level id.
     if (s.window && Array.isArray(s.window.tabs) && s.window.tabs.length) {
-      const candidate = { kind: 'closed', id: s.id, tabs: s.window.tabs, time };
+      const sessionId = s.window.sessionId || s.id;
+      if (!sessionId) continue;
+      const candidate = { kind: 'closed', id: String(sessionId), tabs: s.window.tabs, time };
       if (s.window.tabs.length >= 2) multi.push(candidate);
       else singles.push(candidate);
     } else if (s.tab) {
-      singles.push({ kind: 'closed', id: s.id, tabs: [s.tab], time });
+      const sessionId = s.tab.sessionId || s.id;
+      if (!sessionId) continue;
+      singles.push({ kind: 'closed', id: String(sessionId), tabs: [s.tab], time });
     }
   }
 
