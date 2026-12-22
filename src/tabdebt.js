@@ -96,6 +96,18 @@ export function counts(tabs, { now = Date.now(), staleDays = 3, scope = 'window'
   return { tabs: real.length, stale, dupes };
 }
 
+// Footer debt parts: stale and dupes when either is non-zero, otherwise one
+// dim "all clear" in their place.
+export function debtFooterParts(counts = {}) {
+  const stale = Math.max(0, Number.isFinite(counts.stale) ? counts.stale : 0);
+  const dupes = Math.max(0, Number.isFinite(counts.dupes) ? counts.dupes : 0);
+  if (stale === 0 && dupes === 0) return [{ kind: 'clear', text: 'all clear' }];
+  return [
+    { kind: 'count', value: stale, label: 'stale' },
+    { kind: 'count', value: dupes, label: 'dupes' }
+  ];
+}
+
 // --- browser glue ---------------------------------------------------------
 
 let currentWindowId = null;

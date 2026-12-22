@@ -3,7 +3,7 @@ import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay } from './config.js';
 import { restoreSlot, relativeTime } from './sessions.js';
-import { undoLast, sweepStale } from './tabdebt.js';
+import { undoLast, sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink } from './links.js';
 import { registerKey, openKeysOverlay } from './keys.js';
 import { getStored, setStored, writeCache } from './storage.js';
@@ -351,14 +351,18 @@ function renderFooter(state) {
   const left = document.createDocumentFragment();
   const addCount = (value, label) => {
     const span = make('span');
-    span.append(make('span', 'num', String(value)), document.createTextNode(` ${label}`));
+    const num = make('span', `num${value > 0 ? '' : ' is-zero'}`, String(value));
+    span.append(num, document.createTextNode(` ${label}`));
     left.append(span);
   };
   addCount(c.tabs, 'tabs');
   left.append(make('span', 'sep', '\u00b7'));
-  addCount(c.stale, 'stale');
-  left.append(make('span', 'sep', '\u00b7'));
-  addCount(c.dupes, 'dupes');
+  const parts = debtFooterParts(c);
+  parts.forEach((part, i) => {
+    if (i > 0) left.append(make('span', 'sep', '\u00b7'));
+    if (part.kind === 'clear') left.append(make('span', 'all-clear', part.text));
+    else addCount(part.value, part.label);
+  });
   left.append(make('span', 'sep', '\u00b7'));
   const sweep = make('button', 'keybtn');
   sweep.type = 'button';

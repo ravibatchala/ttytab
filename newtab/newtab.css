@@ -701,6 +701,11 @@ body {
   color: var(--accent);
 }
 
+.num.is-zero,
+.all-clear {
+  color: var(--dim);
+}
+
 .sep {
   color: var(--off);
 }
