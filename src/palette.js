@@ -198,7 +198,19 @@ export function tabRow(tab, positions, now = Date.now()) {
     note: [domainOf(tab.url), age].filter(Boolean).join(' \u00b7 '),
     positions: positions || [],
     kind: 'tab',
-    payload: { id: tab.id, windowId: tab.windowId, url: tab.url }
+    payload: { id: tab.id, windowId: tab.windowId, url: tab.url, title: tab.title || '' }
+  };
+}
+
+export function namedSessionRow(session, positions) {
+  const n = Array.isArray(session?.tabs) ? session.tabs.length : 0;
+  return {
+    tag: 'ses',
+    title: session?.name || 'named session',
+    note: `${n} ${n === 1 ? 'tab' : 'tabs'}`,
+    positions: positions || [],
+    kind: 'named',
+    payload: { id: session?.id }
   };
 }
 
@@ -286,6 +298,14 @@ const commands = [
     usage: '/audio',
     description: 'List audible or muted tabs',
     build: (arg, src, now) => audioRows(src.tabs, src.currentId, now)
+  },
+  {
+    name: 'copy',
+    usage: '/copy [all]',
+    description: 'Copy the highlighted row or all window tabs as Markdown links',
+    takesArg: true,
+    preview: (arg) => (String(arg ?? '').trim().toLowerCase() === 'all' ? 'copy all links' : 'copy highlighted row'),
+    run: (arg) => copyCommand(arg)
   }
 ];
 
@@ -302,14 +322,18 @@ export function getCommands() {
   return commands.slice();
 }
 
+// Split a slash command on the first space only. The command token is
+// case-insensitive; the argument keeps internal spaces and case, trimmed at
+// the ends only.
 export function parseSlash(raw) {
   const trimmed = String(raw ?? '').replace(/^\s+/, '');
   if (!trimmed.startsWith('/')) return null;
   const rest = trimmed.slice(1);
-  const m = /^(\S*)\s*([\s\S]*)$/.exec(rest);
-  const name = (m ? m[1] : '').toLowerCase();
-  const arg = m ? m[2].trim() : '';
-  return { name, arg, hasArg: Boolean(m && (m[2].length > 0 || /\s/.test(rest))) };
+  const idx = rest.indexOf(' ');
+  if (idx < 0) return { name: rest.toLowerCase(), arg: '', hasArg: false };
+  const name = rest.slice(0, idx).toLowerCase();
+  const arg = rest.slice(idx + 1).trim();
+  return { name, arg, hasArg: true };
 }
 
 function commandListRows(typed, now, src) {
@@ -328,7 +352,7 @@ function commandListRows(typed, now, src) {
           return {
             row: {
               tag: 'cmd',
-              title: c.usage,
+              title: typeof c.preview === 'function' ? c.preview('') : c.usage,
               note: c.description || '',
               positions,
               kind: 'run',
@@ -418,7 +442,7 @@ function buildSlashRows(raw, src, now) {
       return [
         {
           tag: 'cmd',
-          title: exact.usage,
+          title: typeof exact.preview === 'function' ? exact.preview(arg) : exact.usage,
           note: exact.description || '',
           positions: [],
           kind: 'run',
@@ -482,6 +506,10 @@ function buildRowsRaw(query, src = sources, now = Date.now(), currentId = curren
   for (const r of rank(q, src.bookmarks, (b) => ({ title: b.title || '', url: b.url || '' }))) {
     if (rows.length >= limit) break;
     rows.push(bookmarkRow(r.item, r.positions));
+  }
+  for (const r of rank(q, options.namedSessions || [], (s) => ({ title: s.name || '', url: '' }))) {
+    if (rows.length >= limit) break;
+    rows.push(namedSessionRow(r.item, r.positions));
   }
   for (const r of rank(
     q,
@@ -553,6 +581,11 @@ export function mergeHistory(items) {
 }
 
 let lastRecentsSig = '';
+let lastHighlightRow = null;
+
+export function getLastHighlightedRow() {
+  return lastHighlightRow;
+}
 
 function update({ resetSelection = true } = {}) {
   const st = getState();
@@ -583,12 +616,14 @@ function update({ resetSelection = true } = {}) {
   } else {
     rows = buildRows(st.query, sources, Date.now(), currentTabId, {
       bangs: st.config?.bangs,
-      bangsEnabled: st.config?.bangsEnabled
+      bangsEnabled: st.config?.bangsEnabled,
+      namedSessions: st.namedSessions || []
     });
   }
   const paletteOpen = rows.length > 0;
   let selected = resetSelection ? 0 : st.selected;
   if (selected >= rows.length) selected = Math.max(rows.length - 1, 0);
+  if (!q.startsWith('/') && rows.length && rows[selected]) lastHighlightRow = rows[selected];
   setState({
     rows,
     rowsLabel,
@@ -712,6 +747,146 @@ export async function searchWeb(query) {
   }
 }
 
+// --- /copy ----------------------------------------------------------------
+
+export function escapeMarkdownTitle(title) {
+  return String(title ?? '')
+    .replace(/\r\n|[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .trim();
+}
+
+export function encodeMarkdownUrl(url) {
+  return String(url ?? '')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
+}
+
+export function formatMarkdownLink(title, url) {
+  return `[${escapeMarkdownTitle(title)}](${encodeMarkdownUrl(url)})`;
+}
+
+function hostnameOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+export function formatCopyAll(tabs) {
+  return (Array.isArray(tabs) ? tabs : [])
+    .filter((t) => t && typeof t.url === 'string' && t.url)
+    .map((t) => `- ${formatMarkdownLink(t.title || hostnameOf(t.url) || t.url, t.url)}`)
+    .join('\n');
+}
+
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fall through to the hidden textarea copy command.
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.opacity = '0';
+    document.body.append(area);
+    const prev = document.activeElement;
+    area.focus();
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    if (prev && typeof prev.focus === 'function') prev.focus();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+function copyableLink(row) {
+  if (!row || !row.payload) return null;
+  if (row.kind !== 'tab' && row.kind !== 'url') return null;
+  const url = row.payload.url;
+  if (typeof url !== 'string' || !url) return null;
+  const rawTitle =
+    row.kind === 'tab'
+      ? row.payload.title || ''
+      : row.payload.title || (row.kind === 'url' && row.title && row.title !== url ? row.title : '');
+  const title = String(rawTitle || '').trim() || hostnameOf(url) || url;
+  return { title, url };
+}
+
+async function currentWindowTabsForCopy() {
+  let windowId = sources.currentWindowId;
+  if (windowId == null) {
+    try {
+      const self = await browser.tabs.getCurrent();
+      if (self) windowId = self.windowId;
+    } catch {
+      // ignore
+    }
+  }
+  if (windowId == null) {
+    try {
+      const [active] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (active) windowId = active.windowId;
+    } catch {
+      // ignore
+    }
+  }
+  let tabs = [];
+  try {
+    tabs = (await browser.tabs.query({})) || [];
+  } catch {
+    tabs = [];
+  }
+  return (Array.isArray(tabs) ? tabs : [])
+    .filter((t) => t && t.url && (windowId == null || t.windowId === windowId))
+    .filter((t) => !t.url.startsWith('about:') && !isOwnNewTab(t, null))
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+}
+
+async function copyCommand(rawArg = '') {
+  const arg = String(rawArg ?? '').trim();
+  if (arg && arg.toLowerCase() !== 'all') {
+    showToast('usage: /copy or /copy all', { duration: 2500 });
+    return 0;
+  }
+  if (arg) {
+    const tabs = await currentWindowTabsForCopy();
+    const text = formatCopyAll(tabs);
+    const ok = await writeClipboard(text);
+    if (!ok) {
+      showToast('could not copy');
+      return 0;
+    }
+    showToast(`copied ${tabs.length} ${tabs.length === 1 ? 'link' : 'links'}`);
+    return tabs.length;
+  }
+  const st = getState();
+  const current = st.rows[st.selected];
+  const row = current && current.kind !== 'run' && current.kind !== 'cmd' ? current : lastHighlightRow;
+  const link = copyableLink(row);
+  if (!link) {
+    showToast('nothing to copy');
+    return 0;
+  }
+  const ok = await writeClipboard(formatMarkdownLink(link.title, link.url));
+  if (!ok) {
+    showToast('could not copy');
+    return 0;
+  }
+  showToast('copied 1 link');
+  return 1;
+}
+
 async function copyResult(value) {
   try {
     await navigator.clipboard.writeText(value);
@@ -734,11 +909,20 @@ export async function runCommand(name, arg = '') {
   if (input && document.activeElement === input) input.blur();
 }
 
+let namedRestorer = null;
+
+export function setNamedSessionRestorer(fn) {
+  namedRestorer = typeof fn === 'function' ? fn : null;
+}
+
 export async function openRow(row, { newTab = false } = {}) {
   if (!row) return;
   switch (row.kind) {
     case 'tab':
       await openTabResult(row.payload);
+      break;
+    case 'named':
+      if (namedRestorer && row.payload && row.payload.id) await namedRestorer(row.payload.id);
       break;
     case 'url':
       await openUrl(row.payload.url, newTab);
@@ -804,6 +988,13 @@ export async function initPalette() {
     id: 'cmd-audio',
     display: '/audio',
     label: 'List audible or muted tabs',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerKey({
+    id: 'cmd-copy',
+    display: '/copy',
+    label: 'Copy the highlighted row or all tabs as Markdown links',
     group: 'Slash commands',
     mode: 'command'
   });

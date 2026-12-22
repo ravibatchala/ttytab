@@ -69,7 +69,8 @@ export function recentRows(tabs, options = {}) {
       payload: {
         id: tab.id,
         windowId: tab.windowId,
-        url: tab.url
+        url: tab.url,
+        title: tab.title || ''
       }
     };
   });

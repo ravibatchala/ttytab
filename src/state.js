@@ -15,6 +15,7 @@ const state = {
   counts: { tabs: 0, stale: 0, dupes: 0 },
   continueSlots: [],
   swept: [],
+  namedSessions: [],
   savedPages: [],
   readArchive: [],
   drawerOpen: false,

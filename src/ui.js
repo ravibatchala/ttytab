@@ -2,7 +2,7 @@ import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
-import { restoreSlot, relativeTime } from './sessions.js';
+import { restoreSlot, relativeTime, removeNamedSession } from './sessions.js';
 import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
@@ -580,10 +580,12 @@ function renderDrawer(state) {
   // Snoozed items leave the drawer until their snooze time comes due.
   const swept = (state.swept || []).filter((s) => !isActivelySnoozed(s, now));
   const saved = (state.savedPages || []).filter((p) => !isActivelySnoozed(p, now));
+  const named = state.namedSessions || [];
   const sig = JSON.stringify([
     mode,
-    (state.swept || []).map((s) => [s.id, s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
+    (state.swept || []).map((s) => [s.id, s.title || '', s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
     (state.savedPages || []).map((p) => [p.id, p.url, p.title, p.savedAt, p.lastTouchedAt, p.snoozedUntil]),
+    named.map((n) => [n.id, n.name, n.origin, n.createdAt, n.tabs.length]),
     archive.map((a) => [a.id, a.kind, a.archivedAt, a.url || '', a.tabs ? a.tabs.length : 0]),
     [...expandedSwept],
     reviewDaysFor(state.config),
@@ -673,10 +675,30 @@ function renderDrawer(state) {
   }
   frag.append(dueBlock);
 
-  if (!swept.length && !saved.length) {
+  if (!swept.length && !saved.length && !named.length) {
     frag.append(make('p', 'empty-line', 'nothing saved yet'));
     els.drawer.replaceChildren(frag);
     return;
+  }
+
+  if (named.length) {
+    const group = make('section', 'drawer-group');
+    group.append(make('h3', 'drawer-group-title', 'sessions'));
+    for (const session of named) {
+      const n = Array.isArray(session.tabs) ? session.tabs.length : 0;
+      const row = make('div', 'drawer-item');
+      row.dataset.itemKind = 'namedSession';
+      row.dataset.itemId = session.id;
+      const name = make('span', 'drawer-open drawer-static', session.name);
+      const sub = make('span', 'drawer-sub', `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)}`);
+      const remove = make('button', 'drawer-remove', 'remove');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Remove named session ${session.name}`);
+      remove.addEventListener('click', () => removeNamedSession(session.id));
+      row.append(name, sub, remove);
+      group.append(row);
+    }
+    frag.append(group);
   }
 
   if (swept.length) {
@@ -685,7 +707,10 @@ function renderDrawer(state) {
     for (const session of swept) {
       const n = session.tabs.length;
       const lifecycle = drawerStatusLine('swept', session, now, reviewDays);
-      const label = `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)}`;
+      const base = session.title
+        ? `${session.title} \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}`
+        : `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'}`;
+      const label = `${base} \u00b7 ${relativeTime(session.createdAt, now)}`;
       const expanded = expandedSwept.has(session.id);
 
       const row = make('div', 'drawer-item');

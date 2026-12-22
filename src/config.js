@@ -4,7 +4,7 @@
 import { getState, setState, showToast } from './state.js';
 import { getStored, setStored, writeCache, clearCache } from './storage.js';
 import { registerKey } from './keys.js';
-import { registerCommand, refresh as refreshPalette, DEFAULT_BANGS, validateBangsList } from './palette.js';
+import { registerCommand, refresh as refreshPalette, DEFAULT_BANGS, validateBangsList, getLastHighlightedRow } from './palette.js';
 import {
   DEFAULT_LINKS,
   WHEN_OPEN_MODES,
@@ -14,7 +14,7 @@ import {
   setAddLinkHandler
 } from './links.js';
 import { refreshCounts } from './tabdebt.js';
-import { refreshContinue } from './sessions.js';
+import { refreshContinue, removeNamedSession } from './sessions.js';
 import {
   THEMES,
   THEME_CHOICES,
@@ -516,13 +516,19 @@ function focusRow(id) {
   if (node) node.focus();
 }
 
-function addDraft() {
+function addDraft(prefill = null) {
   if (currentLinks().length + linkDrafts.length >= MAX_LINKS) {
     showToast(`at most ${MAX_LINKS} quick links`);
     return;
   }
   const key = `draft-${++draftSeq}`;
-  linkDrafts.push({ key, name: '', url: '', hotkey: '', whenOpen: 'jump' });
+  linkDrafts.push({
+    key,
+    name: prefill?.name || '',
+    url: prefill?.url || '',
+    hotkey: prefill?.hotkey || '',
+    whenOpen: 'jump'
+  });
   renderConfig();
   const body = document.getElementById('config-body');
   const input = body && body.querySelector('[data-draft] .cfg-link-name');
@@ -936,6 +942,21 @@ export function buildDataSection() {
   actions.append(buttons);
 
   const children = [actions];
+  for (const session of getState().namedSessions || []) {
+    const r = make('div', 'cfg-row cfg-named-session');
+    r.append(make('span', 'cfg-label', `session: ${session.name}`));
+    const field = make('div', 'cfg-field');
+    const remove = make('button', 'cfg-btn cfg-remove-session', 'remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Remove named session ${session.name}`);
+    remove.addEventListener('click', async () => {
+      await removeNamedSession(session.id);
+      renderConfig();
+    });
+    field.append(remove);
+    r.append(field);
+    children.push(r);
+  }
 
   const rawRow = make('div', 'cfg-row');
   rawRow.append(make('span', 'cfg-label', 'raw JSON'));
@@ -1051,7 +1072,7 @@ export function renderConfig() {
 
 export async function resetAllData() {
   try {
-    await browser.storage.local.remove(['config', 'today', 'swept', 'savedPages', 'readArchive', 'readLaterEpoch', 'newsCache']);
+    await browser.storage.local.remove(['config', 'today', 'swept', 'namedSessions', 'savedPages', 'readArchive', 'readLaterEpoch', 'newsCache']);
   } catch {
     // ignore
   }
@@ -1063,6 +1084,7 @@ export async function resetAllData() {
     today: '',
     todayEditing: false,
     swept: [],
+    namedSessions: [],
     savedPages: [],
     readArchive: [],
     drawerOpen: false,
@@ -1082,7 +1104,7 @@ export async function resetAllData() {
   showToast('reset to defaults');
 }
 
-export function openConfigOverlay({ addLink = false } = {}) {
+export function openConfigOverlay({ addLink = false, prefill = null } = {}) {
   const dialog = document.getElementById('config-dialog');
   if (!dialog) return;
   rawMode = false;
@@ -1091,7 +1113,7 @@ export function openConfigOverlay({ addLink = false } = {}) {
   linkDrafts = [];
   renderConfig();
   if (!dialog.open) dialog.showModal();
-  if (addLink) addDraft();
+  if (addLink) addDraft(prefill);
 }
 
 export async function initConfig() {
@@ -1142,6 +1164,46 @@ export async function initConfig() {
     id: 'cmd-theme',
     display: '/theme',
     label: 'Switch theme (palette list, or /theme <name>)',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerCommand({
+    name: 'link',
+    usage: '/link',
+    description: 'Open the quick-link editor for the highlighted tab',
+    run: async () => {
+      const st = getState();
+      const current = st.rows[st.selected];
+      const row = current && current.kind === 'tab' ? current : getLastHighlightedRow();
+      if (!row || row.kind !== 'tab' || !row.payload || !row.payload.url) {
+        showToast('select an open tab first');
+        return;
+      }
+      const url = row.payload.url;
+      let title = '';
+      try {
+        const tab = await browser.tabs.get(row.payload.id);
+        title = String((tab && tab.title) || '').trim();
+      } catch {
+        title = String(row.payload.title || '').trim();
+      }
+      if (!title) {
+        try {
+          title = new URL(url).hostname.replace(/^www\./, '');
+        } catch {
+          title = '';
+        }
+      }
+      if (!title) title = url;
+      const name = title.slice(0, 24);
+      const hotkey = suggestHotkey(name, currentLinks(), null);
+      openConfigOverlay({ addLink: true, prefill: { name, url, hotkey } });
+    }
+  });
+  registerKey({
+    id: 'cmd-link',
+    display: '/link',
+    label: 'Open the quick-link editor for the highlighted tab',
     group: 'Slash commands',
     mode: 'command'
   });

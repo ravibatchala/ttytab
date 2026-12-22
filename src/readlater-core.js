@@ -58,6 +58,7 @@ export function normalizeSweptSession(session, fallbackTime) {
     createdAt,
     savedAt,
     lastTouchedAt,
+    ...(typeof session.title === 'string' && session.title ? { title: session.title } : {}),
     tabs: session.tabs
       .filter((t) => t && typeof t === 'object')
       .map((t) => ({
