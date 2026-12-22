@@ -1,12 +1,12 @@
 // First-run defaults only. Everything else lives in the ttytab page.
 const DEFAULT_LINKS = [
-  { id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g', container: null },
-  { id: 'mail', name: 'mail', url: 'https://mail.google.com', hotkey: 'm', container: null },
-  { id: 'youtube', name: 'youtube', url: 'https://youtube.com', hotkey: 'y', container: null },
-  { id: 'calendar', name: 'calendar', url: 'https://calendar.google.com', hotkey: 'c', container: null },
-  { id: 'drive', name: 'drive', url: 'https://drive.google.com', hotkey: 'd', container: null },
-  { id: 'notion', name: 'notion', url: 'https://notion.so', hotkey: 'n', container: null },
-  { id: 'reddit', name: 'reddit', url: 'https://reddit.com', hotkey: 'r', container: null }
+  { id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g', container: null, whenOpen: 'jump' },
+  { id: 'mail', name: 'mail', url: 'https://mail.google.com', hotkey: 'm', container: null, whenOpen: 'jump' },
+  { id: 'youtube', name: 'youtube', url: 'https://youtube.com', hotkey: 'y', container: null, whenOpen: 'jump' },
+  { id: 'calendar', name: 'calendar', url: 'https://calendar.google.com', hotkey: 'c', container: null, whenOpen: 'jump' },
+  { id: 'drive', name: 'drive', url: 'https://drive.google.com', hotkey: 'd', container: null, whenOpen: 'jump' },
+  { id: 'notion', name: 'notion', url: 'https://notion.so', hotkey: 'n', container: null, whenOpen: 'jump' },
+  { id: 'reddit', name: 'reddit', url: 'https://reddit.com', hotkey: 'r', container: null, whenOpen: 'jump' }
 ];
 
 const DEFAULT_CONFIG = {

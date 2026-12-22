@@ -4,7 +4,7 @@ import { enterInsert } from './focus.js';
 import { openConfigOverlay } from './config.js';
 import { restoreSlot, relativeTime } from './sessions.js';
 import { undoLast, sweepStale, debtFooterParts } from './tabdebt.js';
-import { openLink, requestAddLink } from './links.js';
+import { openLink, requestAddLink, quickLinkParts } from './links.js';
 import { registerKey, openKeysOverlay } from './keys.js';
 import { getStored, setStored, writeCache } from './storage.js';
 import {
@@ -243,7 +243,11 @@ let lastLinksSig = '';
 function renderLinks(state) {
   if (!els.links) return;
   const links = state.config?.links || [];
-  const sig = JSON.stringify(links.map((l) => [l.id, l.name, l.url, l.hotkey, l.container || '']));
+  const openIds = new Set(state.openLinkIds || []);
+  const sig = JSON.stringify([
+    links.map((l) => [l.id, l.name, l.url, l.hotkey, l.container || '', l.whenOpen || 'jump']),
+    [...openIds]
+  ]);
   if (sig === lastLinksSig) return;
   lastLinksSig = sig;
 
@@ -254,7 +258,14 @@ function renderLinks(state) {
     btn.type = 'button';
     btn.setAttribute('aria-label', `Open ${link.name} (${link.url}), key ${link.hotkey}`);
     btn.title = link.url;
-    btn.append(make('span', 'ql-key', String(link.hotkey).toLowerCase()), make('span', 'ql-name', link.name));
+    for (const part of quickLinkParts(link)) {
+      btn.append(make('span', part.className, part.text));
+    }
+    if ((link.whenOpen || 'jump') !== 'new' && openIds.has(link.id)) {
+      const dot = make('span', 'ql-open-dot', '\u25cf');
+      dot.setAttribute('aria-hidden', 'true');
+      btn.append(dot);
+    }
     btn.addEventListener('click', (event) => {
       openLink(link, { forceFresh: event.shiftKey });
     });

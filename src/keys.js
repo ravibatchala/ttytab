@@ -235,6 +235,8 @@ function renderKeysOverlay() {
         link.container ? `container ${state.containers?.[link.container]?.name || link.container}` : ''
       )
     );
+    rows.push(overlayRow('\u25cf', 'a matching tab is already open', 'enter jumps to it'));
+    rows.push(overlayRow('shift', 'open a fresh page instead of jumping', 'quick links'));
     groups.set('Quick links', rows);
   }
 

@@ -540,6 +540,13 @@ body {
   color: var(--dim);
 }
 
+.ql-open-dot {
+  align-self: center;
+  color: var(--dim);
+  font-size: 7px;
+  line-height: 1;
+}
+
 .state-urlbar .ql,
 .state-insert .ql,
 .state-urlbar .ql-key,
@@ -1009,6 +1016,10 @@ body {
 
 .cfg-container {
   width: 13ch;
+}
+
+.cfg-when-open {
+  max-width: 24ch;
 }
 
 .cfg-container-list {

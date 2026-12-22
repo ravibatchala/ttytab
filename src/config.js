@@ -5,7 +5,14 @@ import { getState, setState, showToast } from './state.js';
 import { getStored, setStored, writeCache, clearCache } from './storage.js';
 import { registerKey } from './keys.js';
 import { registerCommand, refresh as refreshPalette } from './palette.js';
-import { DEFAULT_LINKS, validateLinkInput, suggestHotkey, setAddLinkHandler } from './links.js';
+import {
+  DEFAULT_LINKS,
+  WHEN_OPEN_MODES,
+  WHEN_OPEN_LABELS,
+  validateLinkInput,
+  suggestHotkey,
+  setAddLinkHandler
+} from './links.js';
 import { refreshCounts } from './tabdebt.js';
 import { refreshContinue } from './sessions.js';
 
@@ -80,7 +87,7 @@ export function validateLinksList(list, errors) {
       return;
     }
     for (const k of Object.keys(item)) {
-      if (!['id', 'name', 'url', 'hotkey', 'container'].includes(k)) {
+      if (!['id', 'name', 'url', 'hotkey', 'container', 'whenOpen'].includes(k)) {
         errors.push(`links[${i}]: unknown field "${k}"`);
       }
     }
@@ -107,7 +114,8 @@ export function validateLinksList(list, errors) {
       name: res.link.name,
       url: res.link.url,
       hotkey: res.link.hotkey,
-      container: res.link.container
+      container: res.link.container,
+      whenOpen: res.link.whenOpen
     });
   });
   return out;
@@ -188,7 +196,16 @@ export function validateConfig(raw) {
 export function coerceConfig(raw) {
   const base = defaultConfig();
   if (!isPlainObject(raw)) return base;
-  const full = validateConfig({ ...base, ...raw });
+  const normalized = { ...raw };
+  // v1 had one global jump-to-existing switch; v2 stores it per link. Old
+  // links with no whenOpen inherit the old global preference.
+  if (Array.isArray(raw.links)) {
+    const fallback = raw.jumpToExisting === false ? 'new' : 'jump';
+    normalized.links = raw.links.map((l) =>
+      l && typeof l === 'object' && l.whenOpen === undefined ? { ...l, whenOpen: fallback } : l
+    );
+  }
+  const full = validateConfig({ ...base, ...normalized });
   if (full.ok) return full.config;
   const out = { ...base };
   for (const key of KNOWN_KEYS) {
@@ -398,6 +415,14 @@ function buildLinkRow(entry, index, total, isDraft) {
     }
   });
 
+  const whenOpenSelect = selectControl(
+    WHEN_OPEN_MODES.map((mode) => ({ value: mode, label: WHEN_OPEN_LABELS[mode] })),
+    entry.whenOpen || 'jump',
+    () => applyLink(),
+    'cfg-select cfg-when-open'
+  );
+  whenOpenSelect.setAttribute('aria-label', 'If already open');
+
   const upBtn = make('button', 'cfg-icon-btn', '\u2191');
   upBtn.type = 'button';
   upBtn.setAttribute('aria-label', `Move ${entry.name || 'link'} up`);
@@ -442,7 +467,8 @@ function buildLinkRow(entry, index, total, isDraft) {
       name: nameInput.value,
       url: urlInput.value,
       hotkey: hotkeyInput.value,
-      container: containerValue
+      container: containerValue,
+      whenOpen: whenOpenSelect.value
     };
   }
 
@@ -459,6 +485,7 @@ function buildLinkRow(entry, index, total, isDraft) {
         d.url = vals.url;
         d.hotkey = vals.hotkey;
         d.container = vals.container;
+        d.whenOpen = vals.whenOpen;
       }
       if (!res.ok) {
         showErrors(res.errors);
@@ -513,7 +540,7 @@ function buildLinkRow(entry, index, total, isDraft) {
     if (!res.ok) markAllBad(res.errors);
   }
 
-  rowEl.append(upBtn, downBtn, nameInput, urlInput, hotkeyInput, containerInput, removeBtn, errEl);
+  rowEl.append(upBtn, downBtn, nameInput, urlInput, hotkeyInput, whenOpenSelect, containerInput, removeBtn, errEl);
   return rowEl;
 }
 
@@ -566,7 +593,7 @@ function addDraft() {
     return;
   }
   const key = `draft-${++draftSeq}`;
-  linkDrafts.push({ key, name: '', url: '', hotkey: '', container: null });
+  linkDrafts.push({ key, name: '', url: '', hotkey: '', container: null, whenOpen: 'jump' });
   renderConfig();
   const body = document.getElementById('config-body');
   const input = body && body.querySelector('[data-draft] .cfg-link-name');
@@ -584,7 +611,7 @@ function buildLinksSection(cfg) {
   const hint = make(
     'p',
     'cfg-hint',
-    'single letter a-z or digit 0, 4-9 per link \u00b7 reserved: s l t u , ? / 1 2 3 \u00b7 shift opens without jumping \u00b7 middle-click opens in the background'
+    'single letter a-z or digit 0, 4-9 per link \u00b7 reserved: s l t u , ? / 1 2 3 \u00b7 \u25cf marks a link with a matching tab open \u00b7 shift opens without jumping \u00b7 middle-click opens in the background'
   );
   children.push(hint);
 
@@ -638,20 +665,11 @@ function buildTabsSection(cfg) {
     cfg.tabScope,
     (v) => updateConfig((c) => { c.tabScope = v; })
   );
-  const jump = selectControl(
-    [
-      { value: 'true', label: 'on' },
-      { value: 'false', label: 'off' }
-    ],
-    String(cfg.jumpToExisting),
-    (v) => updateConfig((c) => { c.jumpToExisting = v === 'true'; })
-  );
   const cap = numberControl(cfg.sweptMax, 1, 100, (v) => updateConfig((c) => { c.sweptMax = v; }));
   const retention = numberControl(cfg.sweptRetentionDays, 1, 365, (v) => updateConfig((c) => { c.sweptRetentionDays = v; }));
   return section('Tabs', [
     row('stale after (days)', stale),
     row('scope', scope),
-    row('jump to existing tab', jump),
     row('swept session cap', cap),
     row('swept retention (days)', retention)
   ]);
