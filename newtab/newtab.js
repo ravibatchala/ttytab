@@ -77,5 +77,5 @@ initToday();
 initReadLater();
 
 requestAnimationFrame(() => {
-  console.debug(`[newtab] first paint ${Math.round(performance.now())}ms (boot ${(startedAt).toFixed(1)}ms, ${cache ? 'cache hit' : 'cold'})`);
+  console.debug(`[ttytab] first paint ${Math.round(performance.now())}ms (boot ${(startedAt).toFixed(1)}ms, ${cache ? 'cache hit' : 'cold'})`);
 });

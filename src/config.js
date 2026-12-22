@@ -679,7 +679,7 @@ export function buildDataSection() {
   exportBtn.type = 'button';
   exportBtn.addEventListener('click', () => {
     const cfg = getState().config;
-    if (cfg) triggerDownload('newtab-config.json', `${JSON.stringify(cfg, null, 2)}\n`);
+    if (cfg) triggerDownload('ttytab-config.json', `${JSON.stringify(cfg, null, 2)}\n`);
   });
   buttons.append(exportBtn);
 

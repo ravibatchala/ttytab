@@ -1,11 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "newtab",
-  "version": "1.0.0",
-  "description": "A calm, keyboard-first new tab: restore closed windows, sweep stale tabs and jump to what you need. Everything stays local.",
+  "name": "ttytab",
+  "version": "2.0.0",
+  "description": "A keyboard-first new tab that keeps your tabs under control. Everything stays local.",
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
   "browser_specific_settings": {
     "gecko": {
-      "id": "newtab@ravibatchala.dev",
+      "id": "ttytab@ravibatchala",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": ["none"]

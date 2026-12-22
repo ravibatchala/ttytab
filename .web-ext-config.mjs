@@ -14,6 +14,8 @@ export default {
     '**/.DS_Store',
     'designImages',
     'designImages/**',
+    'docs',
+    'docs/**',
     'web-ext-artifacts',
     'web-ext-artifacts/**',
     '.web-ext-config.mjs'

@@ -15,6 +15,7 @@ import {
   openSavedPage
 } from './readlater.js';
 import { containerClassFor } from './containers.js';
+import { APP_NAME } from './brand.js';
 
 const els = {};
 let lastContinueSig = '';
@@ -71,6 +72,7 @@ function scheduleClock() {
 }
 
 function cacheElements() {
+  els.brandName = document.querySelector('.brand-name');
   els.pill = document.getElementById('mode-pill');
   els.prompt = document.getElementById('prompt');
   els.promptKeycap = document.getElementById('prompt-keycap');
@@ -593,7 +595,9 @@ function render(state) {
 }
 
 export function initUI() {
+  document.title = APP_NAME;
   cacheElements();
+  if (els.brandName) els.brandName.textContent = APP_NAME;
   wirePromptInteractions();
   subscribe(render);
   scheduleClock();

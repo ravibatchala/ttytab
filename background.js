@@ -1,4 +1,4 @@
-// First-run defaults only. Everything else lives in the new tab page.
+// First-run defaults only. Everything else lives in the ttytab page.
 const DEFAULT_LINKS = [
   { id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g', container: null },
   { id: 'mail', name: 'mail', url: 'https://mail.google.com', hotkey: 'm', container: null },
