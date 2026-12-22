@@ -2,48 +2,55 @@
 
 ## Summary (132 characters max)
 
-Keyboard-first new tab: restore closed windows, sweep stale tabs with undo, jump to open tabs. Local, no tracking.
+Keyboard-first new tab: park or save tabs, copy links as Markdown, sweep with undo, jump to open tabs. Local, no tracking.
 
 ## Full description
 
-ttytab is a keyboard-first new tab page for Firefox. It keeps the one row you need in front of you: a command bar for tabs, bookmarks and history, Continue slots for closed windows, single-key quick links, and a read-later drawer that never deletes anything without a click. Everything runs locally. There are no accounts, no analytics, no remote code and no network requests by default.
+ttytab is a keyboard-first new tab page for Firefox. It keeps the controls you need in one calm place: a command bar for tabs, bookmarks, history and named sessions, Continue slots for closed windows and parked tabs, single-key quick links, and a read-later drawer that never deletes anything without a click. Everything runs locally. There are no accounts, no analytics, no remote code, no host permissions and no network requests by default.
+
+opening a new tab puts focus in Firefox’s address bar as usual, so typing works exactly as in stock Firefox; press Esc to switch on the single-key shortcuts.
 
 What it does:
 
-- **Continue.** Recently closed windows and swept sessions, newest first, with `1`, `2`, `3` to restore. The extension's own new tab pages are ignored.
-- **Command palette.** Press `/` to search open tabs, bookmarks and history. Live arithmetic gives a `= value` row; a URL or domain gives an `open <url>` row. `↑` `↓` or `Ctrl+J`/`Ctrl+K` move, `⏎` opens, `Shift+⏎` opens in a new tab, `Esc` clears then leaves insert mode.
-- **Recent tabs.** An empty prompt opens with the most recently used tabs, current window first. Type to replace them with search results.
-- **Tab debt.** `s` sweeps stale tabs into a reversible session with 10-second undo. `/dupe` closes duplicate copies, keeping one per group. `/discard` unloads stale tabs without closing them.
+- **Continue.** Recently closed windows and parked sessions, newest first, with `1`, `2`, `3` to restore. The extension's own pages and search-result pages clutter are filtered out.
+- **Command palette.** Press `/` to search open tabs, bookmarks, history and named sessions. Live arithmetic gives a `= value` row; a URL or domain gives an `open <url>` row. Recent tabs appear instantly on an empty prompt, preselected so `/` then Enter jumps to where you were.
+- **Bangs.** Short search prefixes: `yt cats`, `gh tabs`, `w firefox`, `mdn fetch`, editable in config or raw JSON and switchable off.
+- **Tab rows.** Open-tab rows show idle age and text audio tags (`[snd]`, `[muted]`); Alt+Enter toggles mute, and `/audio` lists audible and muted tabs.
+- **Copy, park, save and link.** `/copy` copies the highlighted row as a Markdown link, `/copy all` copies every tab in the window as a Markdown list, `/park [name]` moves unpinned tabs into a session, `/save <name>` stores a named session, and `/link` opens the quick-link editor prefilled from the highlighted tab.
+- **Tab debt.** `s` sweeps stale tabs into a reversible session with 10-second undo. `/dupe` closes duplicate copies, keeping one per group. `/discard` unloads stale tabs without closing them. `/group` groups tabs by site when Firefox supports tab groups.
+- **Undo everything destructive.** One `u` undoes the last sweep, duplicate close, park, group, read-later drop or removal.
 - **Quick links.** Seven editable defaults with single-key hotkeys. Links jump to a tab you already have open, jump only to the exact page, or always open another — per link. Shift forces a fresh page; middle-click opens in the background.
 - **Read later.** Saved pages and swept sessions age into review. Due items can be kept, dropped with undo, or snoozed until tomorrow 8am, in 3 days, or next Monday 8am. After twice the review period they move to `/read archive` and stay there until you remove them.
 - **Themes.** Default dark and light, Catppuccin Mocha and Latte, Nord, Gruvbox dark and light, plus custom tokens and an optional follow-Firefox mode. No flash on open.
-- **Containers (optional).** Show container colours and open links or restored sessions in a container when you enable it.
+- **Hint row.** A quiet first-run command row shows for the first five page opens and hides after you run a command; configurable as auto, always or never.
+- **Settings sync (off by default).** Optionally mirrors links, bangs and preferences through Firefox's `storage.sync`; sessions, read-later items and the today line are never synced.
 
 Keymap at a glance:
 
 - `/` search · `1` `2` `3` restore Continue · `s` sweep · `u` undo · `t` today line · `l` read later · `,` config · `?` keys
 - Quick links: `g` github · `m` mail · `y` youtube · `c` calendar · `d` drive · `n` notion · `r` reddit (editable)
-- Read later drawer: `k` keep · `x` drop · `z` snooze
-- Slash commands: `/tabs` `/hist` `/bm` `/read` `/read archive` `/sweep` `/dupe` `/discard` `/theme` `/news` `/config`
+- Read later drawer: `k` keep · `x` drop · `z` snooze · `u` undo
+- Palette: `Alt+Enter` mute the selected tab · `Shift+Enter` open in a new tab
+- Slash commands: `/tabs` `/hist` `/bm` `/audio` `/copy` `/park` `/save` `/link` `/read` `/read archive` `/sweep` `/dupe` `/discard` `/group` (when supported) `/theme` `/config`
 
 Permissions, and only what they are used for:
 
-- `tabs` — list and activate/close tabs, stale and duplicate counts, recent tabs, quick-link matching.
+- `tabs` — list and activate/close/discard/group tabs, recent tabs, stale and duplicate counts, quick-link matching, audio controls.
 - `sessions` — recently closed windows and tabs for Continue.
-- `topSites` — suggestions when adding a quick link.
 - `bookmarks`, `history` — palette sources and `/bm`, `/hist`.
-- `storage` — config, today line, swept sessions and saved pages, all in `storage.local`.
+- `storage` — config, today line, swept/named sessions and saved pages in `storage.local`; opt-in settings sync in `storage.sync`.
 - `search` — the final `web` row uses your default search engine.
-- `contextualIdentities` — container names and colours; the feature is off by default.
-- Optional `cookies` — only requested from the config click that enables opening links in containers.
-- Optional `http://*/*` and `https://*/*` — only requested for feed origins you add and enable for News.
+- `tabGroups` — set names and collapsed state for `/group` titles; it is not shown in the install prompt. No other permissions are requested.
 
-Privacy: zero network requests by default, no analytics, no telemetry, no accounts, no remote code. `data_collection_permissions.required` is `["none"]`. The only network paths are user-initiated: the web search row, quick links, and news feeds you explicitly enable.
+Removed in v3: the optional news reader, container support and all optional host, cookie and top-sites permissions. The manifest has no host permissions and no optional permissions at all.
+
+Privacy: zero network requests by default, no host permissions, no analytics, no telemetry, no accounts, no remote code. `data_collection_permissions.required` is `["none"]`. The only network paths are user-initiated: the web search row, bangs, quick links and optional settings sync through the browser's own account sync when explicitly turned on.
 
 ## Screenshots to capture
 
-1. **URL BAR state** — new tab with the address bar focused, badge `URL BAR · esc`, empty Continue and the `press ? for keys` hint.
-2. **NORMAL state** — page focused, badge `NORMAL`, quick links in accent, Continue card.
-3. **INSERT with palette** — `/` open, several tab/bookmark/history rows, `⏎ open` footer.
-4. **Sweep with undo toast** — after `s`, footer counts updated, toast `swept N tabs · u undo`.
-5. **A theme** — one non-default theme (for example Nord or Gruvbox light) showing the same layout with different colours.
+1. **URL BAR state** — new tab with the address bar focused, badge `URL BAR · esc`, empty Continue and the hint row.
+2. **NORMAL state** — page focused, badge `NORMAL`, quick links in accent, Continue card, hint row.
+3. **INSERT with recents / palette** — `/` open, recent tabs preselected, or several tab/bookmark/history rows, `⏎ open` footer.
+4. **Sweep or park with undo toast** — after `s` or `/park`, footer counts updated, toast `… · [u] undo`.
+5. **Read later due view** — due banner with keep/drop buttons and a snoozed Continue card.
+6. **A theme** — one non-default theme (for example Nord or Gruvbox light) showing the same layout with different colours.
