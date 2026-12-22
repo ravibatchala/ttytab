@@ -69,7 +69,8 @@ export function getKeymap() {
 const paletteHooks = {
   move() {},
   open() {},
-  clear() {}
+  clear() {},
+  toggleMute() {}
 };
 
 export function setPaletteHooks(hooks) {
@@ -126,6 +127,13 @@ function onPromptKey(event, input) {
     return;
   }
   if (key === 'Enter' && !event.isComposing) {
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (getState().paletteOpen) {
+        event.preventDefault();
+        paletteHooks.toggleMute();
+      }
+      return;
+    }
     if (getState().paletteOpen) {
       event.preventDefault();
       paletteHooks.open({ newTab: event.shiftKey });
@@ -155,7 +163,10 @@ function onKeyDown(event) {
     return;
   }
 
-  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  // Alt+Enter on a selected open-tab row toggles mute; every other modified
+  // key is left to the browser.
+  const altEnter = event.altKey && !event.ctrlKey && !event.metaKey && event.key === 'Enter';
+  if (event.ctrlKey || event.metaKey || (event.altKey && !altEnter)) return;
 
   if (onPrompt) {
     onPromptKey(event, input);

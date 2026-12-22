@@ -1085,6 +1085,29 @@ body {
   text-transform: lowercase;
 }
 
+.cfg-bang-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cfg-bang-prefix {
+  width: 10ch;
+  text-transform: lowercase;
+}
+
+.cfg-bang-name {
+  width: 14ch;
+}
+
+.cfg-bang-template {
+  flex: 1 1 24ch;
+  min-width: 16ch;
+}
+
 .cfg-icon-btn {
   padding: 1px 6px;
   border: 1px solid var(--line);

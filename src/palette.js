@@ -4,13 +4,27 @@
 import { getState, setState, showToast } from './state.js';
 import { rank } from './fuzzy.js';
 import { calcResult } from './calc.js';
-import { setPaletteHooks } from './keys.js';
+import { setPaletteHooks, registerKey } from './keys.js';
 import { writeCache } from './storage.js';
-import { recentTabs, recentRows, serializeRecents, DEFAULT_RECENT_TAB_COUNT } from './recents.js';
+import {
+  recentTabs,
+  recentRows,
+  serializeRecents,
+  DEFAULT_RECENT_TAB_COUNT,
+  formatTabAge,
+  tabAudioTag
+} from './recents.js';
 
 export const PALETTE_FOOTER = '\u2191\u2193 select \u00b7 \u23ce open \u00b7 esc back to normal';
 
 const MAX_ROWS = 8;
+
+export const DEFAULT_BANGS = [
+  { prefix: 'yt', name: 'YouTube', template: 'https://www.youtube.com/results?search_query={q}' },
+  { prefix: 'gh', name: 'GitHub', template: 'https://github.com/search?q={q}' },
+  { prefix: 'w', name: 'Wikipedia', template: 'https://en.wikipedia.org/wiki/Special:Search?search={q}' },
+  { prefix: 'mdn', name: 'MDN', template: 'https://developer.mozilla.org/en-US/search?q={q}' }
+];
 
 const sources = {
   tabs: [],
@@ -32,6 +46,97 @@ export function domainOf(url) {
   } catch {
     return '';
   }
+}
+
+// Bangs: config { prefix, name, template }. A query applies only as
+// "<prefix> <non-empty term>"; the term is URL-encoded into {q}.
+export function validateBangsList(list, errors = []) {
+  if (!Array.isArray(list)) {
+    errors.push('bangs: must be an array');
+    return null;
+  }
+  const out = [];
+  const seen = new Set();
+  list.forEach((item, i) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      errors.push(`bangs[${i}]: must be an object`);
+      return;
+    }
+    for (const k of Object.keys(item)) {
+      if (!['prefix', 'name', 'template'].includes(k)) errors.push(`bangs[${i}]: unknown field "${k}"`);
+    }
+    const prefix = typeof item.prefix === 'string' ? item.prefix : '';
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const template = typeof item.template === 'string' ? item.template.trim() : '';
+    let ok = true;
+    if (!/^[a-z0-9]{1,8}$/.test(prefix)) {
+      errors.push(`bangs[${i}].prefix: must be 1 to 8 characters of a-z or 0-9`);
+      ok = false;
+    } else if (seen.has(prefix)) {
+      errors.push(`bangs[${i}].prefix: duplicate prefix "${prefix}"`);
+      ok = false;
+    } else {
+      seen.add(prefix);
+    }
+    if (!name) {
+      errors.push(`bangs[${i}].name: name is required`);
+      ok = false;
+    } else if (name.length > 40) {
+      errors.push(`bangs[${i}].name: name is too long`);
+      ok = false;
+    }
+    if (!template.startsWith('https://') || !template.includes('{q}')) {
+      errors.push(`bangs[${i}].template: must start with https:// and contain {q}`);
+      ok = false;
+    }
+    if (ok) out.push({ prefix, name, template });
+  });
+  return out;
+}
+
+export function matchBang(query, bangs, enabled = true) {
+  if (!enabled || !Array.isArray(bangs)) return null;
+  const q = String(query ?? '').trim();
+  const m = /^(\S+) ([\s\S]+)$/.exec(q);
+  if (!m) return null;
+  const term = m[2].trim();
+  if (!term) return null;
+  const prefix = m[1].toLowerCase();
+  const bang = bangs.find((b) => b && b.prefix === prefix);
+  return bang ? { bang, prefix, term } : null;
+}
+
+export function bangRow(bang, term) {
+  const url = String(bang.template).replace(/\{q\}/g, encodeURIComponent(term));
+  return {
+    tag: 'web',
+    title: `search ${bang.name} for '${term}'`,
+    note: '',
+    positions: [],
+    kind: 'url',
+    payload: { url }
+  };
+}
+
+// Search-result pages are noise in default history matches. Scoped /hist
+// still shows everything.
+export function isSearchResultUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const path = u.pathname.replace(/\/+$/, '') || '/';
+  const p = path.toLowerCase();
+  if (/^google(\.[a-z0-9-]+)+$/.test(host) && p === '/search') return true;
+  if (host === 'bing.com' && p === '/search') return true;
+  if (host === 'duckduckgo.com' && (p === '/' || p === '/html') && u.searchParams.has('q')) return true;
+  if (host === 'youtube.com' && p === '/results') return true;
+  if (host === 'search.brave.com' && p === '/search') return true;
+  return false;
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -85,15 +190,28 @@ function rankWithBonus(query, items, getItem, bonus = () => 0) {
     .sort((a, b) => b.score - a.score || a.index - b.index);
 }
 
-export function tabRow(tab, positions) {
+export function tabRow(tab, positions, now = Date.now()) {
+  const age = formatTabAge(tab.lastAccessed, now);
   return {
-    tag: 'tab',
+    tag: tabAudioTag(tab) || 'tab',
     title: tab.title || tab.url || 'untitled',
-    note: domainOf(tab.url),
+    note: [domainOf(tab.url), age].filter(Boolean).join(' \u00b7 '),
     positions: positions || [],
     kind: 'tab',
     payload: { id: tab.id, windowId: tab.windowId, url: tab.url }
   };
+}
+
+export function audioRows(tabs, currentId = null, now = Date.now()) {
+  const list = (Array.isArray(tabs) ? tabs : []).filter((t) => {
+    if (!t || isOwnNewTab(t, currentId)) return false;
+    const muted = Boolean(t.mutedInfo ? t.mutedInfo.muted : t.muted);
+    return muted || Boolean(t.audible);
+  });
+  if (!list.length) {
+    return [{ tag: 'cmd', title: 'no tabs are playing sound', note: '', positions: [], kind: 'info', payload: {} }];
+  }
+  return list.map((t) => tabRow(t, [], now));
 }
 
 export function bookmarkRow(bm, positions) {
@@ -162,7 +280,13 @@ export function urlRow(query, href) {
 const commands = [
   { name: 'tabs', usage: '/tabs <q>', description: 'Search open tabs only', scoped: 'tabs', takesArg: true },
   { name: 'hist', usage: '/hist <q>', description: 'Search history only', scoped: 'hist', takesArg: true },
-  { name: 'bm', usage: '/bm <q>', description: 'Search bookmarks only', scoped: 'bm', takesArg: true }
+  { name: 'bm', usage: '/bm <q>', description: 'Search bookmarks only', scoped: 'bm', takesArg: true },
+  {
+    name: 'audio',
+    usage: '/audio',
+    description: 'List audible or muted tabs',
+    build: (arg, src, now) => audioRows(src.tabs, src.currentId, now)
+  }
 ];
 
 export function registerCommand(cmd) {
@@ -249,7 +373,7 @@ function scopedRows(src, scoped, arg, now) {
     );
     for (const r of ranked) {
       if (rows.length >= MAX_ROWS) break;
-      rows.push(tabRow(r.item, r.positions));
+      rows.push(tabRow(r.item, r.positions, now));
     }
   } else if (scoped === 'bm') {
     for (const r of rank(arg, src.bookmarks, (b) => ({ title: b.title || '', url: b.url || '' }))) {
@@ -321,7 +445,7 @@ function buildSlashRows(raw, src, now) {
   return rows.slice(0, MAX_ROWS);
 }
 
-function buildRowsRaw(query, src = sources, now = Date.now(), currentId = currentTabId) {
+function buildRowsRaw(query, src = sources, now = Date.now(), currentId = currentTabId, options = {}) {
   const raw = String(query ?? '');
   const q = raw.trim();
   if (!q) return [];
@@ -329,14 +453,20 @@ function buildRowsRaw(query, src = sources, now = Date.now(), currentId = curren
   // Keep trailing whitespace so `/tabs ` can be told apart from `/tabs`.
   if (q.startsWith('/')) return buildSlashRows(raw.replace(/^\s+/, ''), { ...src, currentId }, now);
 
-  const extras = [];
-  const calc = calcResult(q);
-  if (calc !== null) extras.push(calcRow(calc));
-  const href = urlFromQuery(q);
-  if (href) extras.push(urlRow(q, href));
+  const bang = matchBang(q, options.bangs, options.bangsEnabled !== false);
+  const rows = [];
+  if (bang) {
+    rows.push(bangRow(bang.bang, bang.term));
+  } else {
+    const calc = calcResult(q);
+    if (calc !== null) rows.push(calcRow(calc));
+    const href = urlFromQuery(q);
+    if (href) rows.push(urlRow(q, href));
+  }
 
-  const budget = Math.max(0, MAX_ROWS - 1 - extras.length); // web row takes the last slot
-  const rows = [...extras];
+  const base = rows.length;
+  const budget = Math.max(0, MAX_ROWS - 1 - base); // web row takes the last slot
+  const limit = base + budget;
 
   const tabs = rankWithBonus(
     q,
@@ -346,15 +476,19 @@ function buildRowsRaw(query, src = sources, now = Date.now(), currentId = curren
   );
 
   for (const r of tabs) {
-    if (rows.length >= extras.length + budget) break;
-    rows.push(tabRow(r.item, r.positions));
+    if (rows.length >= limit) break;
+    rows.push(tabRow(r.item, r.positions, now));
   }
   for (const r of rank(q, src.bookmarks, (b) => ({ title: b.title || '', url: b.url || '' }))) {
-    if (rows.length >= extras.length + budget) break;
+    if (rows.length >= limit) break;
     rows.push(bookmarkRow(r.item, r.positions));
   }
-  for (const r of rank(q, src.history, (h) => ({ title: h.title || '', url: h.url || '' }))) {
-    if (rows.length >= extras.length + budget) break;
+  for (const r of rank(
+    q,
+    (src.history || []).filter((h) => !isSearchResultUrl(h.url)),
+    (h) => ({ title: h.title || '', url: h.url || '' })
+  )) {
+    if (rows.length >= limit) break;
     rows.push(historyRow(r.item, r.positions, now));
   }
 
@@ -362,8 +496,8 @@ function buildRowsRaw(query, src = sources, now = Date.now(), currentId = curren
   return rows;
 }
 
-export function buildRows(query, src = sources, now = Date.now(), currentId = currentTabId) {
-  return buildRowsRaw(query, src, now, currentId);
+export function buildRows(query, src = sources, now = Date.now(), currentId = currentTabId, options = {}) {
+  return buildRowsRaw(query, src, now, currentId, options);
 }
 
 // --- browser glue ---------------------------------------------------------
@@ -447,7 +581,10 @@ function update({ resetSelection = true } = {}) {
       writeCache({ recents: serializeRecents(recent) });
     }
   } else {
-    rows = buildRows(st.query, sources);
+    rows = buildRows(st.query, sources, Date.now(), currentTabId, {
+      bangs: st.config?.bangs,
+      bangsEnabled: st.config?.bangsEnabled
+    });
   }
   const paletteOpen = rows.length > 0;
   let selected = resetSelection ? 0 : st.selected;
@@ -637,8 +774,39 @@ export function clickRow(index) {
   openRow(row, { newTab: false });
 }
 
+async function toggleSelectedMute() {
+  const st = getState();
+  const row = st.rows[st.selected];
+  if (!row || row.kind !== 'tab' || !row.payload || row.payload.id == null) return false;
+  try {
+    const tab = await browser.tabs.get(row.payload.id);
+    const muted = Boolean(tab && tab.mutedInfo && tab.mutedInfo.muted);
+    await browser.tabs.update(tab.id, { muted: !muted });
+    const idx = sources.tabs.findIndex((t) => t && t.id === tab.id);
+    if (idx >= 0) {
+      sources.tabs[idx] = {
+        ...sources.tabs[idx],
+        mutedInfo: { muted: !muted },
+        audible: !muted ? false : sources.tabs[idx].audible
+      };
+    }
+    refresh();
+    return true;
+  } catch {
+    showToast('could not toggle mute');
+    return false;
+  }
+}
+
 export async function initPalette() {
-  setPaletteHooks({ move: moveSelection, open: openSelected, clear: clearQuery });
+  setPaletteHooks({ move: moveSelection, open: openSelected, clear: clearQuery, toggleMute: toggleSelectedMute });
+  registerKey({
+    id: 'cmd-audio',
+    display: '/audio',
+    label: 'List audible or muted tabs',
+    group: 'Slash commands',
+    mode: 'command'
+  });
 
   const input = document.getElementById('prompt');
   if (input) {

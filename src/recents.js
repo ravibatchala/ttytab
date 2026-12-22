@@ -13,6 +13,25 @@ export function isOwnNewTabUrl(url) {
   );
 }
 
+export function formatTabAge(lastAccessed, now = Date.now()) {
+  if (!Number.isFinite(lastAccessed) || lastAccessed <= 0) return '';
+  const diff = Math.max(0, now - lastAccessed);
+  if (diff < 60000) return 'now';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h`;
+  const days = Math.floor(diff / 86400000);
+  return days >= 99 ? '99d+' : `${days}d`;
+}
+
+// Text tags for audible and muted tabs (never music symbols).
+export function tabAudioTag(tab) {
+  if (!tab) return '';
+  const muted = Boolean(tab.mutedInfo ? tab.mutedInfo.muted : tab.muted);
+  if (muted) return '[muted]';
+  if (tab.audible) return '[snd]';
+  return '';
+}
+
 // Newest lastAccessed first, tabs in the current window ahead of the rest,
 // pinned tabs included, the extension's own new-tab pages and the current tab
 // excluded.
@@ -37,18 +56,23 @@ export function recentTabs(tabs, { currentWindowId = null, currentTabId = null, 
 // One palette row per tab, in the same shape tabRow produces so selection,
 // clicking and Enter all reuse the existing tab-open path.
 export function recentRows(tabs, options = {}) {
-  return recentTabs(tabs, options).map((tab) => ({
-    tag: 'tab',
-    title: tab.title || tab.url || 'untitled',
-    note: domainOfUrl(tab.url),
-    positions: [],
-    kind: 'tab',
-    payload: {
-      id: tab.id,
-      windowId: tab.windowId,
-      url: tab.url
-    }
-  }));
+  const now = options.now ?? Date.now();
+  return recentTabs(tabs, options).map((tab) => {
+    const age = formatTabAge(tab.lastAccessed, now);
+    const domain = domainOfUrl(tab.url);
+    return {
+      tag: tabAudioTag(tab) || 'tab',
+      title: tab.title || tab.url || 'untitled',
+      note: [domain, age].filter(Boolean).join(' \u00b7 '),
+      positions: [],
+      kind: 'tab',
+      payload: {
+        id: tab.id,
+        windowId: tab.windowId,
+        url: tab.url
+      }
+    };
+  });
 }
 
 function domainOfUrl(url) {
@@ -70,7 +94,9 @@ export function serializeRecents(tabs) {
       title: typeof t.title === 'string' ? t.title : '',
       url: typeof t.url === 'string' ? t.url : '',
       lastAccessed: Number.isFinite(t.lastAccessed) ? t.lastAccessed : 0,
-      pinned: Boolean(t.pinned)
+      pinned: Boolean(t.pinned),
+      audible: Boolean(t.audible),
+      muted: Boolean(t.mutedInfo ? t.mutedInfo.muted : t.muted)
     }));
 }
 
@@ -93,6 +119,8 @@ export function readCacheEntries(raw) {
       title: typeof t.title === 'string' ? t.title.slice(0, 500) : '',
       url: t.url.slice(0, 4096),
       lastAccessed: Number.isFinite(t.lastAccessed) ? t.lastAccessed : 0,
-      pinned: Boolean(t.pinned)
+      pinned: Boolean(t.pinned),
+      audible: Boolean(t.audible),
+      muted: Boolean(t.mutedInfo ? t.mutedInfo.muted : t.muted)
     }));
 }

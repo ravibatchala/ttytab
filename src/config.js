@@ -4,7 +4,7 @@
 import { getState, setState, showToast } from './state.js';
 import { getStored, setStored, writeCache, clearCache } from './storage.js';
 import { registerKey } from './keys.js';
-import { registerCommand, refresh as refreshPalette } from './palette.js';
+import { registerCommand, refresh as refreshPalette, DEFAULT_BANGS, validateBangsList } from './palette.js';
 import {
   DEFAULT_LINKS,
   WHEN_OPEN_MODES,
@@ -39,11 +39,13 @@ export function defaultConfig() {
     recentTabCount: 5,
     readLaterReviewDays: 14,
     keepAfterOpening: false,
-    links: DEFAULT_LINKS.map((l) => ({ ...l }))
+    links: DEFAULT_LINKS.map((l) => ({ ...l })),
+    bangs: DEFAULT_BANGS.map((b) => ({ ...b })),
+    bangsEnabled: true
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled'];
 const MAX_LINKS = 30;
 
 function isPlainObject(v) {
@@ -123,6 +125,8 @@ export function validateConfig(raw) {
     errors.push('readLaterReviewDays: must be 0 (off) or a whole number from 3 to 90');
   }
   if (typeof raw.keepAfterOpening !== 'boolean') errors.push('keepAfterOpening: must be true or false');
+  if (typeof raw.bangsEnabled !== 'boolean') errors.push('bangsEnabled: must be true or false');
+  const bangs = validateBangsList(raw.bangs, errors);
 
   const links = validateLinksList(raw.links, errors);
 
@@ -144,7 +148,9 @@ export function validateConfig(raw) {
       recentTabCount: raw.recentTabCount,
       readLaterReviewDays: raw.readLaterReviewDays,
       keepAfterOpening: raw.keepAfterOpening,
-      links
+      links,
+      bangs,
+      bangsEnabled: raw.bangsEnabled
     }
   };
 }
@@ -555,6 +561,98 @@ function buildLinksSection(cfg) {
   return section('Quick links', children);
 }
 
+// --- bangs editor ---------------------------------------------------------
+
+function nextBangPrefix(bangs) {
+  const used = new Set((bangs || []).map((b) => b && b.prefix));
+  for (let i = 1; i < 100; i++) {
+    const p = `b${i}`;
+    if (!used.has(p)) return p;
+  }
+  return 'b99';
+}
+
+function buildBangsSection(cfg) {
+  const enabled = selectControl(
+    [
+      { value: 'true', label: 'on' },
+      { value: 'false', label: 'off' }
+    ],
+    String(cfg.bangsEnabled),
+    (v) => {
+      updateConfig((c) => { c.bangsEnabled = v === 'true'; });
+      renderConfig();
+    }
+  );
+  const children = [
+    row('bangs', enabled, 'search shortcuts: type a prefix, a space and a term'),
+    make('p', 'cfg-hint', 'template must start with https:// and contain {q}; prefix is 1-8 characters of a-z or 0-9')
+  ];
+  const bangs = Array.isArray(cfg.bangs) ? cfg.bangs : [];
+  bangs.forEach((bang, i) => {
+    const rowEl = make('div', 'cfg-row cfg-bang-row');
+    rowEl.setAttribute('role', 'group');
+    rowEl.setAttribute('aria-label', `Bang ${bang.prefix || i + 1}`);
+    const prefixInput = make('input', 'cfg-input cfg-bang-prefix');
+    prefixInput.type = 'text';
+    prefixInput.maxLength = 8;
+    prefixInput.placeholder = 'prefix';
+    prefixInput.value = bang.prefix || '';
+    prefixInput.setAttribute('aria-label', `Bang ${i + 1} prefix`);
+    const nameInput = make('input', 'cfg-input cfg-bang-name');
+    nameInput.type = 'text';
+    nameInput.maxLength = 40;
+    nameInput.placeholder = 'name';
+    nameInput.value = bang.name || '';
+    nameInput.setAttribute('aria-label', `Bang ${i + 1} name`);
+    const tplInput = make('input', 'cfg-input cfg-bang-template');
+    tplInput.type = 'text';
+    tplInput.placeholder = 'https://example.com/search?q={q}';
+    tplInput.value = bang.template || '';
+    tplInput.setAttribute('aria-label', `Bang ${i + 1} template`);
+    const removeBtn = make('button', 'cfg-icon-btn', '\u00d7');
+    removeBtn.type = 'button';
+    removeBtn.setAttribute('aria-label', `Delete bang ${bang.prefix || i + 1}`);
+    removeBtn.addEventListener('click', () => {
+      updateConfig((c) => { c.bangs = c.bangs.filter((_, idx) => idx !== i); });
+      renderConfig();
+    });
+    const errEl = make('p', 'cfg-inline-error');
+    errEl.setAttribute('role', 'alert');
+    function apply() {
+      const list = (getState().config?.bangs || []).map((b, idx) =>
+        idx === i ? { prefix: prefixInput.value.trim(), name: nameInput.value, template: tplInput.value } : { ...b }
+      );
+      const errs = [];
+      const clean = validateBangsList(list, errs);
+      errEl.textContent = errs.join(' \u00b7 ');
+      if (errs.length) return;
+      updateConfig((c) => { c.bangs = clean; });
+    }
+    prefixInput.addEventListener('input', apply);
+    nameInput.addEventListener('input', apply);
+    tplInput.addEventListener('input', apply);
+    rowEl.append(prefixInput, nameInput, tplInput, removeBtn, errEl);
+    children.push(rowEl);
+  });
+  const addRow = make('div', 'cfg-row');
+  addRow.append(make('span', 'cfg-label', `${bangs.length} ${bangs.length === 1 ? 'bang' : 'bangs'}`));
+  const addField = make('div', 'cfg-field');
+  const addBtn = make('button', 'cfg-btn', '+ add bang');
+  addBtn.type = 'button';
+  addBtn.addEventListener('click', () => {
+    const prefix = nextBangPrefix(getState().config?.bangs || []);
+    const ok = updateConfig((c) => {
+      c.bangs.push({ prefix, name: 'New search', template: 'https://example.com/search?q={q}' });
+    });
+    if (ok) renderConfig();
+  });
+  addField.append(addBtn);
+  addRow.append(addField);
+  children.push(addRow);
+  return section('Bangs', children);
+}
+
 // --- general / tabs / data sections --------------------------------------
 
 function buildThemeSwatches(cfg) {
@@ -946,6 +1044,7 @@ export function renderConfig() {
   if (customSection) frag.append(customSection);
   frag.append(buildTabsSection(cfg));
   frag.append(buildLinksSection(cfg));
+  frag.append(buildBangsSection(cfg));
   frag.append(buildDataSection());
   body.replaceChildren(frag);
 }
