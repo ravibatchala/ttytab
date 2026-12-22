@@ -491,6 +491,13 @@ export function initReadLater() {
     mode: 'drawer'
   });
   registerKey({
+    id: 'cmd-read',
+    display: '/read',
+    label: 'Open read later, save a URL or show the archive',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerKey({
     id: 'cmd-read-archive',
     display: '/read archive',
     label: 'Open the read-later archive',

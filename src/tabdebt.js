@@ -5,6 +5,9 @@ import { getState, setState, showToast } from './state.js';
 import { writeCache, getStored, setStored } from './storage.js';
 import { registerKey } from './keys.js';
 import { registerCommand } from './palette.js';
+import { normalizeUrl } from './ranking.js';
+
+export { normalizeUrl };
 import { pruneSwept, refreshContinue } from './sessions.js';
 import { armUndo } from './undo.js';
 
@@ -16,29 +19,6 @@ export function isNewTabPage(tabOrUrl) {
   const url = typeof tabOrUrl === 'string' ? tabOrUrl : tabOrUrl?.url || '';
   if (url === 'about:newtab' || url === 'about:home' || url === 'about:blank') return true;
   return url.startsWith('moz-extension://') && url.includes('/newtab/newtab.html');
-}
-
-// Strip hash, tracking params and trailing slashes so copies collapse.
-export function normalizeUrl(input) {
-  if (typeof input !== 'string' || !input.trim()) return null;
-  let u;
-  try {
-    u = new URL(input);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-    u.hash = '';
-    return u.href;
-  }
-  u.hash = '';
-  for (const key of [...u.searchParams.keys()]) {
-    const k = key.toLowerCase();
-    if (k.startsWith('utm_') || k === 'fbclid' || k === 'gclid') u.searchParams.delete(key);
-  }
-  const path = u.pathname.replace(/\/+$/, '');
-  const query = u.searchParams.toString();
-  return `${u.protocol}//${u.host}${path}${query ? `?${query}` : ''}`;
 }
 
 export function isHttpUrl(url) {
@@ -478,6 +458,20 @@ export function initTabDebtKeys() {
     usage: '/discard',
     description: 'Unload stale tabs without closing them',
     run: () => discardStale()
+  });
+  registerKey({
+    id: 'cmd-sweep',
+    display: '/sweep',
+    label: 'Sweep stale tabs into a reversible session',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerKey({
+    id: 'cmd-dupe',
+    display: '/dupe',
+    label: 'Close duplicate tabs, keeping one per group',
+    group: 'Slash commands',
+    mode: 'command'
   });
   registerKey({
     id: 'cmd-discard',

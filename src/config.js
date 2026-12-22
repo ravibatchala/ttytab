@@ -1264,6 +1264,13 @@ export async function initConfig() {
     }
   });
   registerKey({
+    id: 'cmd-config',
+    display: '/config',
+    label: 'Open settings',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerKey({
     id: 'cmd-theme',
     display: '/theme',
     label: 'Switch theme (palette list, or /theme <name>)',

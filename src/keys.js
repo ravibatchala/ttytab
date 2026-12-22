@@ -213,9 +213,16 @@ function keycap(text) {
   return kbd;
 }
 
-function overlayRow(display, label, note) {
-  const row = document.createElement('div');
-  row.className = 'keys-row';
+function overlayRow(display, label, note, options = {}) {
+  const row = document.createElement(options.command ? 'button' : 'div');
+  if (options.command) {
+    row.type = 'button';
+    row.className = 'keys-row keys-cmd';
+    row.setAttribute('aria-label', `Fill command ${display}`);
+    row.addEventListener('click', () => fillPromptWithCommand(display));
+  } else {
+    row.className = 'keys-row';
+  }
   row.append(keycap(display));
   const name = document.createElement('span');
   name.className = 'keys-name';
@@ -228,6 +235,18 @@ function overlayRow(display, label, note) {
     row.append(n);
   }
   return row;
+}
+
+// Clicking a slash command in the ? overlay only fills the prompt and enters
+// INSERT; it never runs the command automatically.
+function fillPromptWithCommand(display) {
+  const dialog = document.getElementById('keys-dialog');
+  if (dialog && dialog.open) dialog.close();
+  const input = promptInput();
+  if (!input) return;
+  input.value = `${display} `;
+  enterInsert();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function overlayGroup(title, rows) {
@@ -253,7 +272,10 @@ function renderKeysOverlay() {
     if (!action.display) continue;
     const title = action.group || 'Other';
     if (!groups.has(title)) groups.set(title, []);
-    groups.get(title).push(overlayRow(action.display, action.label, action.note));
+    const isSlashCommand = title === 'Slash commands';
+    groups.get(title).push(
+      overlayRow(action.display, action.label, action.note, { command: isSlashCommand })
+    );
   }
 
   // Quick link hotkeys are live data, not static actions.

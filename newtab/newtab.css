@@ -1169,6 +1169,21 @@ body {
   padding: 3px 0;
 }
 
+.keys-cmd {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.keys-cmd:hover .keys-name,
+.keys-cmd:hover .keys-note {
+  color: var(--accent);
+}
+
 .keys-row .keycap {
   min-width: 30px;
 }
