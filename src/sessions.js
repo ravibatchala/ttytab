@@ -4,6 +4,7 @@
 import { getState, setState } from './state.js';
 import { registerKey } from './keys.js';
 import { getStored, setStored, writeCache } from './storage.js';
+import { armUndo } from './undo.js';
 import { formatWake, reviewDaysFor } from './readlater-core.js';
 
 const DAY = 86400000;
@@ -264,18 +265,39 @@ export async function restoreSwept(id, { keepRecord = false } = {}) {
     return;
   }
   const tabs = record.tabs.filter((t) => t && t.url);
+  const createdIds = [];
   for (let i = 0; i < tabs.length; i++) {
     const active = i === 0;
     try {
-      await browser.tabs.create({ url: tabs[i].url, active });
+      const created = await browser.tabs.create({ url: tabs[i].url, active });
+      if (created && created.id != null) createdIds.push(created.id);
     } catch {
       // Skip tabs that can no longer be opened.
     }
   }
   // keepAfterOpening keeps the read-later record for another review period;
-  // the default drops it from the swept list once the tabs are back.
+  // the default drops it from the swept list once the tabs are back, with a
+  // unified undo that closes the new tabs and puts the session back.
   if (!keepRecord) {
     await setStored({ swept: list.filter((s) => s && s.id !== id) });
+    armUndo({
+      label: `restored ${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`,
+      undoFn: async () => {
+        for (const tabId of createdIds) {
+          try {
+            await browser.tabs.remove(tabId);
+          } catch {
+            // Tab already closed.
+          }
+        }
+        const stored = await getStored('swept');
+        const current = Array.isArray(stored.swept) ? stored.swept : [];
+        if (!current.some((s) => s && s.id === record.id)) {
+          await setStored({ swept: [record, ...current] });
+        }
+        await refreshContinue();
+      }
+    });
   }
   await refreshContinue();
 }

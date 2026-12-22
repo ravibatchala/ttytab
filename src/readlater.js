@@ -7,7 +7,8 @@ import { registerKey, setDrawerKeyHandler } from './keys.js';
 import { registerCommand } from './palette.js';
 import { getStored, setStored } from './storage.js';
 import { normalizeLinkUrl } from './links.js';
-import { normalizeUrl, armUndo } from './tabdebt.js';
+import { normalizeUrl } from './tabdebt.js';
+import { armUndo, undoLast, hasPendingUndo } from './undo.js';
 import { refreshContinue, restoreSwept, setSnoozedRestorer } from './sessions.js';
 import {
   reviewDaysFor,
@@ -36,7 +37,6 @@ export {
   formatWake
 } from './readlater-core.js';
 
-const UNDO_MS = 10000;
 
 export function sweptTabCount(swept = []) {
   return (Array.isArray(swept) ? swept : []).reduce(
@@ -182,13 +182,15 @@ export async function dropReadLater(kind, id) {
   const res = dropReadLaterItem(prevPages, prevSwept, kind, id);
   if (!res.changed) return false;
   await persistLists(res.savedPages, res.swept);
-  armUndo(async () => {
-    await setStored({ savedPages: prevPages, swept: prevSwept });
-    setState({ savedPages: prevPages, swept: prevSwept });
-    await refreshContinue();
-    restoreFocus(kind, id);
+  armUndo({
+    label: 'dropped from read later',
+    undoFn: async () => {
+      await setStored({ savedPages: prevPages, swept: prevSwept });
+      setState({ savedPages: prevPages, swept: prevSwept });
+      await refreshContinue();
+      restoreFocus(kind, id);
+    }
   });
-  showToast('dropped from read later', { undo: true, duration: UNDO_MS });
   return true;
 }
 
@@ -215,15 +217,14 @@ export async function dropDueItems() {
     swept = res.swept;
   }
   await persistLists(savedPages, swept);
-  armUndo(async () => {
-    await setStored({ savedPages: prevPages, swept: prevSwept });
-    setState({ savedPages: prevPages, swept: prevSwept });
-    await refreshContinue();
-    restoreFocus();
-  });
-  showToast(`dropped ${due.length} ${due.length === 1 ? 'item' : 'items'}`, {
-    undo: true,
-    duration: UNDO_MS
+  armUndo({
+    label: `dropped ${due.length} ${due.length === 1 ? 'item' : 'items'}`,
+    undoFn: async () => {
+      await setStored({ savedPages: prevPages, swept: prevSwept });
+      setState({ savedPages: prevPages, swept: prevSwept });
+      await refreshContinue();
+      restoreFocus();
+    }
   });
   return due.length;
 }
@@ -310,13 +311,15 @@ async function openRevealedItem(kind, id, targetUrl) {
     if (res.changed) {
       const restored = keepReadLaterItem(prevPages, prevSwept, kind, id, now);
       await persistLists(res.savedPages, res.swept);
-      armUndo(async () => {
-        await setStored({ savedPages: restored.savedPages, swept: restored.swept });
-        setState({ savedPages: restored.savedPages, swept: restored.swept });
-        await refreshContinue();
-        restoreFocus(kind, id);
+      armUndo({
+        label: 'opened \u00b7 removed from read later',
+        undoFn: async () => {
+          await setStored({ savedPages: restored.savedPages, swept: restored.swept });
+          setState({ savedPages: restored.savedPages, swept: restored.swept });
+          await refreshContinue();
+          restoreFocus(kind, id);
+        }
       });
-      showToast('opened \u00b7 removed from read later', { undo: true, duration: UNDO_MS });
     }
   } else {
     const res = keepReadLaterItem(st.savedPages || [], st.swept || [], kind, id, now);
@@ -357,15 +360,9 @@ async function restoreSnoozed(slot) {
     await restoreSwept(slot.id, { keepRecord: true });
     return true;
   }
-  const restored = keepReadLaterItem(prevPages, prevSwept, 'swept', slot.id, now);
+  const touched = keepReadLaterItem(prevPages, prevSwept, 'swept', slot.id, now);
+  if (touched.changed) await persistLists(touched.savedPages, touched.swept);
   await restoreSwept(slot.id);
-  armUndo(async () => {
-    await setStored({ savedPages: restored.savedPages, swept: restored.swept });
-    setState({ savedPages: restored.savedPages, swept: restored.swept });
-    await refreshContinue();
-    restoreFocus('swept', slot.id);
-  });
-  showToast('opened \u00b7 removed from read later', { undo: true, duration: UNDO_MS });
   return true;
 }
 
@@ -424,6 +421,10 @@ export async function removeSavedPage(id) {
 }
 
 function onDrawerKey(key) {
+  if (key === 'u' && hasPendingUndo()) {
+    Promise.resolve(undoLast());
+    return true;
+  }
   const focused = focusedDrawerItem();
   if (!focused) return false;
   let work;

@@ -1,14 +1,14 @@
 // Tab debt: what counts as stale, what counts as a duplicate, and the live
 // footer counts. Pure helpers first, browser glue at the bottom.
 
-import { getState, setState, showToast, hideToast } from './state.js';
+import { getState, setState, showToast } from './state.js';
 import { writeCache, getStored, setStored } from './storage.js';
 import { registerKey } from './keys.js';
 import { registerCommand } from './palette.js';
 import { pruneSwept, refreshContinue } from './sessions.js';
+import { armUndo } from './undo.js';
 
 const UNDO_WINDOW = 10000;
-let pendingUndo = null;
 
 const DAY = 86400000;
 
@@ -167,38 +167,6 @@ function scheduleRefresh() {
 
 // --- sweep, duplicates and undo -------------------------------------------
 
-export function armUndo(run, duration = UNDO_WINDOW) {
-  if (pendingUndo) clearTimeout(pendingUndo.timer);
-  const entry = { run, timer: null };
-  entry.timer = setTimeout(() => {
-    if (pendingUndo === entry) pendingUndo = null;
-  }, duration);
-  pendingUndo = entry;
-}
-
-export function hasPendingUndo() {
-  return Boolean(pendingUndo);
-}
-
-export async function undoLast() {
-  if (!pendingUndo) {
-    showToast('nothing to undo', { duration: 2000 });
-    return false;
-  }
-  const entry = pendingUndo;
-  pendingUndo = null;
-  clearTimeout(entry.timer);
-  hideToast();
-  try {
-    await entry.run();
-  } catch {
-    // best effort
-  }
-  await refreshCounts();
-  await refreshContinue();
-  return true;
-}
-
 async function recreateTabs(tabs, { activeFirst = false } = {}) {
   for (let i = 0; i < tabs.length; i++) {
     const tab = tabs[i];
@@ -269,14 +237,18 @@ export async function sweepStale() {
     // Some tabs may already be gone.
   }
 
-  armUndo(async () => {
-    await recreateTabs(record.tabs);
-    const stored = await getStored('swept');
-    const list = Array.isArray(stored.swept) ? stored.swept : [];
-    await setStored({ swept: list.filter((s) => s && s.id !== record.id) });
+  armUndo({
+    label: `swept ${stale.length} tabs`,
+    undoFn: async () => {
+      await recreateTabs(record.tabs);
+      const stored = await getStored('swept');
+      const list = Array.isArray(stored.swept) ? stored.swept : [];
+      await setStored({ swept: list.filter((s) => s && s.id !== record.id) });
+      await refreshCounts();
+      await refreshContinue();
+    }
   });
 
-  showToast(`swept ${stale.length} tabs`, { undo: true, duration: UNDO_WINDOW });
   await refreshContinue();
   await refreshCounts();
   return stale.length;
@@ -312,13 +284,13 @@ export async function closeDuplicates() {
     // Some tabs may already be gone.
   }
 
-  armUndo(async () => {
-    await recreateTabs(closedTabs);
-  });
-
-  showToast(`closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}`, {
-    undo: true,
-    duration: UNDO_WINDOW
+  armUndo({
+    label: `closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}`,
+    undoFn: async () => {
+      await recreateTabs(closedTabs);
+      await refreshCounts();
+      await refreshContinue();
+    }
   });
   await refreshCounts();
   return toClose.length;
@@ -377,15 +349,6 @@ export function initTabDebtKeys() {
     group: 'Tabs',
     mode: 'normal',
     run: () => sweepStale()
-  });
-  registerKey({
-    id: 'undo',
-    key: 'u',
-    display: 'u',
-    label: 'Undo the last sweep, duplicate close or read-later drop',
-    group: 'Tabs',
-    mode: 'normal',
-    run: () => undoLast()
   });
   registerCommand({
     name: 'sweep',

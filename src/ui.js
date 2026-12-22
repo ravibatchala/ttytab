@@ -3,7 +3,8 @@ import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
 import { restoreSlot, relativeTime } from './sessions.js';
-import { undoLast, sweepStale, debtFooterParts } from './tabdebt.js';
+import { undoLast } from './undo.js';
+import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
 import { registerKey, openKeysOverlay } from './keys.js';
 import { getStored, setStored, writeCache } from './storage.js';
@@ -764,6 +765,7 @@ function renderToast(state) {
   text.textContent = toast.text;
   els.toast.replaceChildren(text);
   if (toast.undo) {
+    els.toast.append(document.createTextNode(' \u00b7 '));
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'toast-undo';
