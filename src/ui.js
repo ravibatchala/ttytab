@@ -1,6 +1,7 @@
 import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
+import { openConfigOverlay } from './config.js';
 import { restoreSlot, relativeTime } from './sessions.js';
 import { undoLast, sweepStale } from './tabdebt.js';
 import { openLink, requestAddLink } from './links.js';
@@ -330,9 +331,9 @@ export async function initToday() {
     run: () => startTodayEdit()
   });
   const stored = await getStored('today');
-  if (typeof stored.today === 'string' && stored.today && stored.today !== getState().today) {
-    setState({ today: stored.today });
-    writeCache({ today: stored.today });
+  if (typeof stored.today === 'string' && stored.today !== getState().today) {
+    setState({ today: stored.today.slice(0, 80) });
+    writeCache({ today: stored.today.slice(0, 80) });
   }
 }
 
@@ -394,6 +395,13 @@ function renderFooter(state) {
     readBtn.append(keycap('l'), document.createTextNode(`read later (${readLater})`));
     readBtn.addEventListener('click', () => toggleDrawer());
     right.append(readBtn);
+
+    const cfgBtn = make('button', 'keybtn');
+    cfgBtn.type = 'button';
+    cfgBtn.setAttribute('aria-label', 'Open config, key ,');
+    cfgBtn.append(keycap(','), document.createTextNode('config'));
+    cfgBtn.addEventListener('click', () => openConfigOverlay());
+    right.append(cfgBtn);
 
     const keysBtn = make('button', 'keybtn');
     keysBtn.type = 'button';

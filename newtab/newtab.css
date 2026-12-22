@@ -514,6 +514,7 @@ body {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 10px 26px;
+  min-height: 22px;
 }
 
 .ql {
@@ -675,6 +676,7 @@ body {
   gap: 10px 32px;
   width: 100%;
   max-width: 1040px;
+  min-height: 34px;
   margin: 0 auto;
   padding-top: 16px;
   border-top: 1px solid var(--line);

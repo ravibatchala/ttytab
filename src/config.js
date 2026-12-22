@@ -210,7 +210,8 @@ export function applyConfig(config) {
 
 export function updateConfig(mutator) {
   const current = getState().config;
-  if (!current) return false;
+  // Wait for initConfig to hydrate the full document before editing.
+  if (!current || current.version !== 1) return false;
   const next = JSON.parse(JSON.stringify(current));
   mutator(next);
   const res = validateConfig(next);
@@ -832,7 +833,15 @@ function renderConfig() {
     }
     return;
   }
-  const cfg = getState().config || defaultConfig();
+  const live = getState().config || {};
+  const base = defaultConfig();
+  const cfg = {
+    ...base,
+    ...live,
+    links: Array.isArray(live.links) && live.links.length ? live.links : base.links,
+    news: { ...base.news, ...(live.news || {}) },
+    containers: { ...base.containers, ...(live.containers || {}) }
+  };
   const frag = document.createDocumentFragment();
   frag.append(buildGeneralSection(cfg));
   frag.append(buildTabsSection(cfg));

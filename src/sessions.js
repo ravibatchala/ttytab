@@ -149,6 +149,18 @@ export async function refreshContinue() {
   const swept = await loadSwept();
   const slots = buildContinue(recent, swept, Date.now(), 3);
   setState({ continueSlots: slots, swept });
+  // Only the display fields are cached; tab lists stay in storage.local.
+  writeCache({
+    continueSlots: slots.map((s) => ({
+      kind: s.kind,
+      id: s.id,
+      sessionId: s.sessionId,
+      title: s.title,
+      meta: s.meta,
+      minor: s.minor,
+      action: s.action
+    }))
+  });
 }
 
 // containers.js plugs in here: returns a cookieStoreId when swept tabs should

@@ -7,19 +7,62 @@ import { initSessions } from '../src/sessions.js';
 import { initTabDebt } from '../src/tabdebt.js';
 import { initLinks } from '../src/links.js';
 import { initReadLater } from '../src/readlater.js';
-import { readCache, readHintDismissed } from '../src/storage.js';
-import { setState } from '../src/state.js';
 import { initNews } from '../src/news.js';
 import { initContainers } from '../src/containers.js';
+import { readCache, readHintDismissed } from '../src/storage.js';
+import { setState } from '../src/state.js';
 
 const startedAt = performance.now();
 
-// Paint theme from the synchronous cache before anything else runs.
+// Paint from the synchronous localStorage cache first: theme, clock format,
+// quick links, today line, last counts and last continue slots. Everything is
+// validated defensively because localStorage is user-writable.
 const cache = readCache();
-if (cache && cache.theme) applyTheme(cache.theme);
+const seed = {};
 
-if (readHintDismissed()) setState({ firstRunHint: false });
+if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
+  const cachedTheme = cache.theme === 'dark' || cache.theme === 'light' ? cache.theme : 'auto';
+  applyTheme(cachedTheme);
+  seed.config = {
+    theme: cachedTheme,
+    clock12h: Boolean(cache.clock12h),
+    links: Array.isArray(cache.links)
+      ? cache.links.filter(
+          (l) =>
+            l &&
+            typeof l.id === 'string' &&
+            typeof l.name === 'string' &&
+            typeof l.url === 'string' &&
+            typeof l.hotkey === 'string'
+        )
+      : []
+  };
+  if (typeof cache.today === 'string') seed.today = cache.today.slice(0, 80);
+  if (cache.counts && typeof cache.counts === 'object' && Number.isFinite(cache.counts.tabs)) {
+    seed.counts = {
+      tabs: Math.max(0, Math.floor(cache.counts.tabs)),
+      stale: Number.isFinite(cache.counts.stale) ? Math.max(0, Math.floor(cache.counts.stale)) : 0,
+      dupes: Number.isFinite(cache.counts.dupes) ? Math.max(0, Math.floor(cache.counts.dupes)) : 0
+    };
+  }
+  if (Array.isArray(cache.continueSlots)) {
+    seed.continueSlots = cache.continueSlots.filter(
+      (s) =>
+        s &&
+        (s.kind === 'closed' || s.kind === 'swept') &&
+        typeof s.title === 'string' &&
+        typeof s.meta === 'string' &&
+        typeof s.minor === 'string' &&
+        typeof s.action === 'string'
+    );
+  }
+}
 
+if (readHintDismissed()) seed.firstRunHint = false;
+if (Object.keys(seed).length) setState(seed);
+
+// initUI paints the seed synchronously; the async modules below hydrate from
+// browser.storage.local and the live APIs and patch the DOM in place.
 initConfig();
 initUI();
 initFocus();
@@ -33,4 +76,6 @@ initLinks();
 initToday();
 initReadLater();
 
-console.debug(`[newtab] first paint ${Math.round(performance.now() - startedAt)}ms`);
+requestAnimationFrame(() => {
+  console.debug(`[newtab] first paint ${Math.round(performance.now())}ms (boot ${(startedAt).toFixed(1)}ms, ${cache ? 'cache hit' : 'cold'})`);
+});
