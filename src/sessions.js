@@ -250,7 +250,7 @@ function decorateSlot(candidate, now) {
       tabs,
       ...(candidate.pinnedSlot ? { pinnedSlot: candidate.pinnedSlot } : {}),
       title: candidate.title,
-      meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}${candidate.pinnedSlot ? ` \u00b7 pinned slot ${candidate.pinnedSlot}` : ''}`,
+      meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
       minor: `${candidate.title} \u00b7 ${rel}`,
       action: 'restore all'
     };
@@ -281,7 +281,7 @@ function decorateSlot(candidate, now) {
     time: candidate.time,
     tabs,
     title,
-    meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 closed ${rel}`,
+    meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
     minor: title,
     action: 'restore all'
   };
@@ -616,8 +616,9 @@ export async function parkTabs(rawName = '') {
   } catch {
     // Some tabs may already be gone.
   }
+  const parkedCount = `${snapshot.length} ${snapshot.length === 1 ? 'tab' : 'tabs'}`;
   armUndo({
-    label: name ? `parked ${snapshot.length} tabs as '${name}'` : `parked ${snapshot.length} tabs`,
+    label: name ? `parked ${parkedCount} as '${name}'` : `parked ${parkedCount}`,
     undoFn: async () => {
       await recreateParkedTabs(snapshot);
       if (name) await removeNamedSessionRecord(record.id);

@@ -42,7 +42,7 @@ let toastTimer = null;
 
 export function showToast(text, { undo = false, duration = 3000 } = {}) {
   clearTimeout(toastTimer);
-  setState({ toast: { text, undo } });
+  setState({ toast: { text, undo, duration } });
   toastTimer = setTimeout(() => {
     if (getState().toast) setState({ toast: null });
   }, duration);

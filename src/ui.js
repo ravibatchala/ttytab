@@ -166,14 +166,18 @@ function cacheElements() {
   els.clock = document.getElementById('clock');
   els.hints = document.getElementById('hints');
   els.palette = document.getElementById('palette');
+  els.paletteLabel = document.getElementById('palette-label');
+  els.paletteMeta = document.getElementById('palette-meta');
   els.rows = document.getElementById('palette-rows');
   els.paletteFoot = document.getElementById('palette-foot');
   els.toast = document.getElementById('toast');
   els.continueBody = document.getElementById('continue-body');
+  els.continueHelper = document.getElementById('continue-helper');
   els.footLeft = document.getElementById('foot-left');
   els.footMid = document.getElementById('foot-mid');
   els.footRight = document.getElementById('foot-right');
   els.links = document.getElementById('links');
+  els.addLink = document.getElementById('add-link');
   els.drawer = document.getElementById('drawer');
 }
 
@@ -196,17 +200,18 @@ function renderContinue(state) {
   if (!body) return;
   const slots = state.continueSlots || [];
   const sig = JSON.stringify([
-    slots.map((s) => [s.kind, s.slot || '', s.pinnedSlot || '', s.title, s.meta, s.minor, s.action, s.sessionId || s.id || '']),
+    slots.map((s) => [s.kind, s.slot || '', s.pinnedSlot || '', s.title, s.meta, s.action, s.sessionId || s.id || '']),
     state.firstRunHint
   ]);
   if (sig === lastContinueSig) return;
   lastContinueSig = sig;
 
+  if (els.continueHelper) els.continueHelper.hidden = !slots.length;
   const frag = document.createDocumentFragment();
 
   if (!slots.length) {
-    frag.append(make('p', 'empty-line', 'no closed sessions yet'));
-    frag.append(make('p', 'empty-line', 'close a window and it will show up here'));
+    frag.append(make('p', 'empty-line', 'nothing closed yet'));
+    frag.append(make('p', 'empty-line', 'close a window and it lands here'));
     if (state.firstRunHint) {
       frag.append(make('p', 'empty-line', 'press Esc, then ? for keys'));
       frag.append(make('p', 'empty-line', 'or type tt in the address bar'));
@@ -215,32 +220,30 @@ function renderContinue(state) {
     return;
   }
 
-  const top = slots[0];
-  const topSlot = Number.isInteger(top.slot) ? top.slot : 1;
-  const card = make('button', 'slot-main');
-  card.type = 'button';
-  card.setAttribute('aria-label', `Restore ${top.title}, key ${topSlot}`);
-  card.append(keycap(String(topSlot)));
-  const title = make('span', 'slot-title', top.title);
-  title.title = top.title;
-  card.append(title, make('span', 'slot-meta', top.meta), make('span', 'slot-gap'), make('span', 'slot-action', top.action));
-  card.addEventListener('click', () => restoreSlot(topSlot - 1));
-  frag.append(card);
-
-  if (slots.length > 1) {
-    const minor = make('div', 'slots-minor');
-    slots.slice(1).forEach((slot, i) => {
-      const slotNo = Number.isInteger(slot.slot) ? slot.slot : i + 2;
-      const btn = make('button', 'slot-minor');
-      btn.type = 'button';
-      btn.setAttribute('aria-label', `Restore ${slot.minor}, key ${slotNo}`);
-      btn.append(keycap(String(slotNo)), make('span', 'slot-text', slot.minor));
-      btn.addEventListener('click', () => restoreSlot(slotNo - 1));
-      minor.append(btn);
-    });
-    frag.append(minor);
-  }
-
+  const list = make('div', 'slots');
+  slots.forEach((slot, index) => {
+    const slotNo = Number.isInteger(slot.slot) ? slot.slot : index + 1;
+    const pinned = slot.kind === 'named' && slot.pinnedSlot ? slot.pinnedSlot : 0;
+    const btn = make('button', 'slot');
+    btn.type = 'button';
+    btn.dataset.slot = String(slotNo);
+    btn.title = slot.title;
+    btn.setAttribute(
+      'aria-label',
+      `Restore ${slot.title}, ${slot.meta}, key ${slotNo}${pinned ? `, pinned slot ${pinned}` : ''}`
+    );
+    btn.append(keycap(String(slotNo)), make('span', 'slot-title', slot.title));
+    if (pinned) {
+      const pin = make('span', 'pin-dot');
+      pin.setAttribute('aria-hidden', 'true');
+      pin.title = `pinned slot ${pinned}`;
+      btn.append(pin);
+    }
+    btn.append(make('span', 'slot-gap'), make('span', 'slot-meta', slot.meta));
+    btn.addEventListener('click', () => restoreSlot(slotNo - 1));
+    list.append(btn);
+  });
+  frag.append(list);
   body.replaceChildren(frag);
 }
 
@@ -280,19 +283,25 @@ function renderPalette(state) {
 
   if (!open) {
     els.rows.replaceChildren();
-    if (els.paletteFoot) els.paletteFoot.textContent = '';
+    if (els.paletteFoot) els.paletteFoot.replaceChildren();
+    if (els.paletteLabel) els.paletteLabel.textContent = '';
+    if (els.paletteMeta) els.paletteMeta.textContent = '';
     if (els.prompt) els.prompt.removeAttribute('aria-activedescendant');
     return;
   }
 
-  const frag = document.createDocumentFragment();
-  if (state.rowsLabel) {
-    const label = document.createElement('li');
-    label.className = 'palette-label';
-    label.setAttribute('role', 'presentation');
-    label.textContent = state.rowsLabel;
-    frag.append(label);
+  const raw = String(state.query ?? '').trim();
+  const slash = raw.startsWith('/');
+  if (els.paletteLabel) els.paletteLabel.textContent = state.rowsLabel || (slash ? 'commands' : 'results');
+  if (els.paletteMeta) {
+    els.paletteMeta.textContent = state.rowsLabel
+      ? 'tabs'
+      : slash
+        ? 'slash commands'
+        : 'tabs \u00b7 bookmarks \u00b7 history \u00b7 web';
   }
+
+  const frag = document.createDocumentFragment();
   state.rows.forEach((row, index) => {
     const li = document.createElement('li');
     li.className = 'prow';
@@ -329,7 +338,21 @@ function renderPalette(state) {
   });
   els.rows.replaceChildren(frag);
 
-  if (els.paletteFoot) els.paletteFoot.textContent = state.paletteFoot;
+  if (els.paletteFoot) {
+    const foot = document.createDocumentFragment();
+    const addHint = (keys, label) => {
+      const hint = make('span', 'hint');
+      hint.append(make('kbd', 'minik', keys), document.createTextNode(label));
+      foot.append(hint);
+    };
+    addHint('\u2191\u2193', 'move');
+    addHint('\u23ce', 'open');
+    addHint('shift \u23ce', 'new tab');
+    addHint('esc', 'normal');
+    const count = state.rows.length;
+    foot.append(make('span', 'count', `${count} ${count === 1 ? 'result' : 'results'}`));
+    els.paletteFoot.replaceChildren(foot);
+  }
   if (els.prompt && state.rows.length) {
     els.prompt.setAttribute('aria-activedescendant', `prow-${state.selected}`);
   } else if (els.prompt) {
@@ -359,7 +382,7 @@ function renderLinks(state) {
       btn.append(make('span', part.className, part.text));
     }
     if ((link.whenOpen || 'jump') !== 'new' && openIds.has(link.id)) {
-      const dot = make('span', 'ql-open-dot', '\u25cf');
+      const dot = make('span', 'ql-open-dot');
       dot.setAttribute('aria-hidden', 'true');
       btn.append(dot);
     }
@@ -374,11 +397,6 @@ function renderLinks(state) {
     });
     frag.append(btn);
   }
-  const add = make('button', 'ql ql-add', '+ add');
-  add.type = 'button';
-  add.setAttribute('aria-label', 'Add a quick link');
-  add.addEventListener('click', () => requestAddLink());
-  frag.append(add);
   els.links.replaceChildren(frag);
 }
 
@@ -460,24 +478,26 @@ function renderFooter(state) {
 
   const left = document.createDocumentFragment();
   const addCount = (value, label) => {
-    const span = make('span');
-    const num = make('span', `num${value > 0 ? '' : ' is-zero'}`, String(value));
-    span.append(num, document.createTextNode(` ${label}`));
+    const cls = label === 'tabs' ? 'stat-tabs' : label === 'stale' ? 'stat-stale' : 'stat-dupes';
+    const span = make('span', `${cls}${value > 0 ? '' : ' is-zero'}`, `${value} ${label}`);
     left.append(span);
   };
   addCount(c.tabs, 'tabs');
   left.append(make('span', 'sep', '\u00b7'));
   const parts = debtFooterParts(c);
   parts.forEach((part, i) => {
+    if (part.kind === 'clear') {
+      left.append(make('span', 'all-clear', part.text));
+      return;
+    }
     if (i > 0) left.append(make('span', 'sep', '\u00b7'));
-    if (part.kind === 'clear') left.append(make('span', 'all-clear', part.text));
-    else addCount(part.value, part.label);
+    addCount(part.value, part.label);
   });
   left.append(make('span', 'sep', '\u00b7'));
   const sweep = make('button', 'keybtn');
   sweep.type = 'button';
   sweep.setAttribute('aria-label', 'Sweep stale tabs, key s');
-  sweep.append(keycap('s'), document.createTextNode('sweep'));
+  sweep.append(keycap('s'), make('span', 'keytext', 'sweep'));
   sweep.addEventListener('click', () => sweepStale());
   left.append(sweep);
   els.footLeft.replaceChildren(left);
@@ -490,9 +510,12 @@ function renderFooter(state) {
       todayNode = make('button', 'keybtn today-btn');
       todayNode.type = 'button';
       todayNode.setAttribute('aria-label', 'Edit the today line, key t');
-      const text = make('span', 'today-text', state.today || 'press t to set a focus');
-      if (!state.today) text.classList.add('is-empty');
-      todayNode.append(make('span', 'today-label', 'today: '), text, keycap('t'));
+      todayNode.append(keycap('t'));
+      if (state.today) {
+        todayNode.append(make('span', 'today-label', 'today: '), make('span', 'today-text', state.today));
+      } else {
+        todayNode.append(make('span', 'today-text is-empty', "set today's focus"));
+      }
       todayNode.addEventListener('click', () => startTodayEdit());
     }
     els.footMid.replaceChildren(todayNode);
@@ -508,7 +531,7 @@ function renderFooter(state) {
     const readBtn = make('button', 'keybtn');
     readBtn.type = 'button';
     readBtn.setAttribute('aria-label', `Toggle read later, key l, ${readLater} items${due ? `, ${due} due` : ''}`);
-    readBtn.append(keycap('l'), document.createTextNode(`read later (${readLater})`));
+    readBtn.append(keycap('l'), make('span', 'keytext', `read later (${readLater})`));
     // The due suffix is dim and only appears while something is due.
     if (due > 0) readBtn.append(make('span', 'foot-due', ` \u00b7 ${due} due`));
     readBtn.addEventListener('click', () => toggleDrawer());
@@ -517,14 +540,14 @@ function renderFooter(state) {
     const cfgBtn = make('button', 'keybtn');
     cfgBtn.type = 'button';
     cfgBtn.setAttribute('aria-label', 'Open config, key ,');
-    cfgBtn.append(keycap(','), document.createTextNode('config'));
+    cfgBtn.append(keycap(','), make('span', 'keytext', 'config'));
     cfgBtn.addEventListener('click', () => openConfigOverlay());
     right.append(cfgBtn);
 
     const keysBtn = make('button', 'keybtn');
     keysBtn.type = 'button';
     keysBtn.setAttribute('aria-label', 'Show keys, key ?');
-    keysBtn.append(keycap('?'), document.createTextNode('keys'));
+    keysBtn.append(keycap('?'), make('span', 'keytext', 'keys'));
     keysBtn.addEventListener('click', () => openKeysOverlay());
     right.append(keysBtn);
 
@@ -824,9 +847,12 @@ function renderDrawer(state) {
   els.drawer.replaceChildren(frag);
 }
 
+let lastToastRef = null;
 function renderToast(state) {
   if (!els.toast) return;
   const toast = state.toast;
+  if (toast === lastToastRef) return;
+  lastToastRef = toast;
   els.toast.hidden = !toast;
   if (!toast) {
     els.toast.replaceChildren();
@@ -836,7 +862,6 @@ function renderToast(state) {
   text.textContent = toast.text;
   els.toast.replaceChildren(text);
   if (toast.undo) {
-    els.toast.append(document.createTextNode(' \u00b7 '));
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'toast-undo';
@@ -849,6 +874,13 @@ function renderToast(state) {
     btn.setAttribute('aria-label', 'Undo, key u');
     btn.addEventListener('click', () => undoLast());
     els.toast.append(btn);
+
+    const progress = document.createElement('span');
+    progress.className = 'toast-progress';
+    progress.setAttribute('aria-hidden', 'true');
+    const duration = Number.isFinite(toast.duration) && toast.duration > 0 ? toast.duration : 10000;
+    progress.style.animationDuration = `${duration}ms`;
+    els.toast.append(progress);
   }
 }
 
@@ -894,7 +926,7 @@ function render(state) {
     clockMode12 = want12;
     paintClock();
   }
-  document.body.className = `state-${state.focus}`;
+  document.body.className = `state-${state.focus}${state.paletteOpen ? ' palette-open' : ''}`;
   if (els.pill) {
     els.pill.textContent = PILLS[state.focus] || PILLS.normal;
     els.pill.title = PILL_TITLES[state.focus] || '';
@@ -916,6 +948,7 @@ export function initUI() {
   document.title = APP_NAME;
   cacheElements();
   if (els.brandName) els.brandName.textContent = APP_NAME;
+  if (els.addLink) els.addLink.addEventListener('click', () => requestAddLink());
   wirePromptInteractions();
   subscribe(render);
   scheduleClock();

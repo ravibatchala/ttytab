@@ -15,7 +15,7 @@
 <div class="page">
   <header class="topbar">
     <div class="topbar-left">
-      <span class="brand"><span class="brand-dot" aria-hidden="true">&#9679;</span> <span class="brand-name"></span></span>
+      <span class="brand"><span class="brand-dot" aria-hidden="true"></span><span class="brand-name"></span></span>
       <span class="pill" id="mode-pill" role="status" aria-live="polite">URL BAR &middot; esc</span>
     </div>
     <div class="topbar-right">
@@ -26,10 +26,20 @@
 
   <main class="center">
     <section class="prompt-block" aria-label="Command bar">
-      <div class="prompt" id="prompt-shell">
-        <span class="chev" aria-hidden="true">&gt;</span>
-        <input class="prompt-input" id="prompt" type="text" role="combobox" aria-expanded="false" aria-controls="palette-rows" aria-autocomplete="list" aria-label="Search tabs, bookmarks and history, or type a command" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="press esc, then / to search">
-        <kbd class="keycap" id="prompt-keycap" aria-hidden="true">/</kbd>
+      <div class="prompt-wrap">
+        <div class="prompt" id="prompt-shell">
+          <span class="chev" aria-hidden="true">&gt;</span>
+          <input class="prompt-input" id="prompt" type="text" role="combobox" aria-expanded="false" aria-controls="palette-rows" aria-autocomplete="list" aria-label="Search tabs, bookmarks and history, or type a command" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="press / to search, or hit a key to jump">
+          <kbd class="keycap" id="prompt-keycap" aria-hidden="true">/</kbd>
+        </div>
+        <div class="palette" id="palette" hidden>
+          <div class="palette-head">
+            <span class="palette-label" id="palette-label"></span>
+            <span class="palette-meta" id="palette-meta"></span>
+          </div>
+          <ul class="palette-rows" id="palette-rows" role="listbox" aria-label="Results"></ul>
+          <div class="palette-foot" id="palette-foot"></div>
+        </div>
       </div>
       <nav class="hints" id="hints" aria-label="Commands">
         <button type="button" class="hint" data-fill="/tabs ">/tabs</button>
@@ -40,19 +50,23 @@
         <button type="button" class="hint" data-fill="/park ">/park</button>
         <button type="button" class="hint" data-fill="/copy">/copy</button>
       </nav>
-      <div class="palette" id="palette" hidden>
-        <ul class="palette-rows" id="palette-rows" role="listbox" aria-label="Results"></ul>
-        <p class="palette-foot" id="palette-foot"></p>
-      </div>
     </section>
 
     <section class="continue" aria-labelledby="continue-label">
-      <h2 class="label" id="continue-label">continue &middot; recently closed</h2>
+      <div class="section-head">
+        <h2 class="label" id="continue-label">continue &middot; recent</h2>
+        <span class="note">pinned slots 1&ndash;3</span>
+      </div>
       <div class="continue-body" id="continue-body"></div>
+      <p class="helper" id="continue-helper" hidden>press 1&ndash;3 to reopen <span class="sep">&middot;</span> <b>/park &lt;name&gt;</b> closes tabs into a session <span class="sep">&middot;</span> <b>u</b> undo</p>
     </section>
 
-    <section class="links" aria-label="Quick links">
-      <div class="links-row" id="links"></div>
+    <section class="links" aria-labelledby="links-label">
+      <div class="section-head">
+        <h2 class="label" id="links-label">quick links</h2>
+        <button type="button" class="add-link" id="add-link" aria-label="Add a quick link">+ add</button>
+      </div>
+      <div class="links-grid" id="links"></div>
     </section>
   </main>
 
