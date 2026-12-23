@@ -2,7 +2,7 @@
 // the raw JSON editor.
 
 import { getState, setState, showToast } from './state.js';
-import { getStored, setStored, writeCache, clearCache } from './storage.js';
+import { getStored, setStored, writeCache, clearCache, allDataStorageKeys } from './storage.js';
 import { registerKey } from './keys.js';
 import { registerCommand, refresh as refreshPalette, getLastHighlightedRow } from './palette.js';
 import { DEFAULT_BANGS, validateBangsList } from './parse.js';
@@ -1188,7 +1188,9 @@ export function renderConfig() {
 
 export async function resetAllData() {
   try {
-    await browser.storage.local.remove(['config', 'today', 'swept', 'namedSessions', 'savedPages', 'readArchive', 'readLaterEpoch', 'newsCache']);
+    await browser.storage.local.remove(
+      allDataStorageKeys(['config', 'today', 'swept', 'namedSessions', 'savedPages', 'readArchive', 'readLaterEpoch', 'newsCache'])
+    );
   } catch {
     // ignore
   }

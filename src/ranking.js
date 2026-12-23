@@ -40,6 +40,38 @@ export function isOwnNewTab(tab, currentId = null) {
   );
 }
 
+// Private-window isolation: an extension allowed in private windows runs in
+// Firefox's default "spanning" mode, so tabs.query({}) returns both normal and
+// private tabs. Every tab list is filtered to the page's own context so a
+// regular new tab can never see private tabs (and vice versa).
+export function tabInContext(tab, incognito) {
+  return Boolean(tab && tab.incognito === true) === Boolean(incognito);
+}
+
+export function filterTabsByContext(tabs, incognito) {
+  return (Array.isArray(tabs) ? tabs : []).filter((tab) => tabInContext(tab, incognito));
+}
+
+function closedSessionIncognito(session) {
+  if (!session || typeof session !== 'object') return null;
+  if (session.tab) return Boolean(session.tab.incognito);
+  if (session.window) {
+    if (typeof session.window.incognito === 'boolean') return session.window.incognito;
+    if (Array.isArray(session.window.tabs) && session.window.tabs.length) {
+      return Boolean(session.window.tabs[0] && session.window.tabs[0].incognito);
+    }
+  }
+  return null;
+}
+
+export function filterClosedSessionsByContext(sessions, incognito) {
+  return (Array.isArray(sessions) ? sessions : []).filter((session) => {
+    const flag = closedSessionIncognito(session);
+    // Fixtures/ancient records without the flag are treated as non-private.
+    return flag == null ? !incognito : flag === Boolean(incognito);
+  });
+}
+
 export function rankWithBonus(query, items, getItem, bonus = () => 0) {
   return rank(query, items, getItem)
     .map((r) => ({ ...r, score: r.score + bonus(r.item) }))

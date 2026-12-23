@@ -3,6 +3,7 @@
 import { getState, setState, showToast, subscribe } from './state.js';
 import { setLinkHandler, isReservedKey, isAssignableHotkey } from './keys.js';
 import { normalizeUrl, currentTabContext } from './tabdebt.js';
+import { filterTabsByContext } from './ranking.js';
 import { getStored, writeCache } from './storage.js';
 
 export const WHEN_OPEN_MODES = ['jump', 'exact', 'new'];
@@ -197,7 +198,9 @@ export async function openLink(link, { forceFresh = false, background = false } 
 
   if (background) {
     try {
-      await browser.tabs.create({ url: link.url, active: false });
+      const props = { url: link.url, active: false };
+      if (ctx.windowId != null) props.windowId = ctx.windowId;
+      await browser.tabs.create(props);
     } catch {
       // ignore
     }
@@ -213,7 +216,7 @@ export async function openLink(link, { forceFresh = false, background = false } 
     } catch {
       tabs = [];
     }
-    const target = findJumpTarget(link, tabs, ctx.windowId, whenOpen);
+    const target = findJumpTarget(link, filterTabsByContext(tabs, ctx.incognito), ctx.windowId, whenOpen);
     if (target && target.id !== ctx.tabId) {
       try {
         await browser.tabs.update(target.id, { active: true });
@@ -264,8 +267,9 @@ function linksShape(links) {
 }
 
 async function refreshOpenLinks() {
+  const ctx = await currentTabContext();
   try {
-    lastTabList = (await browser.tabs.query({})) || [];
+    lastTabList = filterTabsByContext((await browser.tabs.query({})) || [], ctx.incognito);
   } catch {
     lastTabList = [];
   }

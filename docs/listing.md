@@ -49,7 +49,7 @@ Permissions, and only what they are used for:
 
 Removed in v3: the optional news reader, container support and all optional host, cookie and top-sites permissions. The manifest has no host permissions and no optional permissions at all.
 
-Privacy: zero network requests by default, no host permissions, no analytics, no telemetry, no accounts, no remote code. `data_collection_permissions.required` is `["none"]`. The only network paths are user-initiated: the web search row, bangs, quick links and optional settings sync through the browser's own account sync when explicitly turned on.
+Privacy: zero network requests by default, no host permissions, no analytics, no telemetry, no accounts, no remote code. `data_collection_permissions.required` is `["none"]`. The only network paths are user-initiated: the web search row, bangs, quick links and optional settings sync through the browser's own account sync when explicitly turned on. Private windows are opt-in through Firefox's **Run in Private Windows** permission; when enabled, regular and private contexts stay isolated — regular new tabs never list private tabs, closed private sessions, private read-later pages or private today/session data, and private windows list only private tabs. Private page data is stored under separate `priv:` keys in `storage.local`.
 
 ## Screenshots to capture
 

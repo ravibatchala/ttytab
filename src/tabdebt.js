@@ -5,9 +5,10 @@ import { getState, setState, showToast } from './state.js';
 import { writeCache, getStored, setStored } from './storage.js';
 import { registerKey } from './keys.js';
 import { registerCommand } from './palette.js';
-import { normalizeUrl } from './ranking.js';
+import { normalizeUrl, filterTabsByContext } from './ranking.js';
+import { currentTabContext } from './recents.js';
 
-export { normalizeUrl };
+export { normalizeUrl, currentTabContext };
 import { pruneSwept, refreshContinue } from './sessions.js';
 import { armUndo } from './undo.js';
 
@@ -84,14 +85,8 @@ export function groupableSites(tabs, windowId = null) {
 }
 
 export async function groupTabsBySite() {
-  const ctx = await currentTabContext();
+  const { ctx, tabs } = await queryContextTabs();
   const windowId = ctx.windowId ?? currentWindowId;
-  let tabs = [];
-  try {
-    tabs = (await browser.tabs.query({})) || [];
-  } catch {
-    tabs = [];
-  }
   const sites = groupableSites(tabs, windowId);
   if (!sites.length) {
     showToast('nothing to group');
@@ -210,33 +205,21 @@ export function debtFooterParts(counts = {}) {
 let currentWindowId = null;
 let throttleTimer = null;
 
-export async function currentTabContext() {
-  try {
-    const self = await browser.tabs.getCurrent();
-    if (self) return { tabId: self.id, windowId: self.windowId };
-  } catch {
-    // fall through
-  }
-  try {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (tab) return { tabId: tab.id, windowId: tab.windowId };
-  } catch {
-    // ignore
-  }
-  return { tabId: null, windowId: null };
-}
-
-export async function refreshCounts() {
-  const cfg = getState().config || {};
+async function queryContextTabs() {
+  const ctx = await currentTabContext();
   let tabs = [];
   try {
     tabs = (await browser.tabs.query({})) || [];
   } catch {
     tabs = [];
   }
-  if (currentWindowId == null) {
-    currentWindowId = (await currentTabContext()).windowId;
-  }
+  return { ctx, tabs: filterTabsByContext(tabs, ctx.incognito) };
+}
+
+export async function refreshCounts() {
+  const cfg = getState().config || {};
+  const { ctx, tabs } = await queryContextTabs();
+  currentWindowId = ctx.windowId ?? currentWindowId;
   const c = counts(tabs, {
     now: Date.now(),
     staleDays: Number.isFinite(cfg.staleDays) ? cfg.staleDays : 3,
@@ -258,13 +241,15 @@ function scheduleRefresh() {
 
 // --- sweep, duplicates and undo -------------------------------------------
 
-async function recreateTabs(tabs, { activeFirst = false } = {}) {
+async function recreateTabs(tabs, { activeFirst = false, windowId = null } = {}) {
   for (let i = 0; i < tabs.length; i++) {
     const tab = tabs[i];
     if (!tab || !tab.url) continue;
     const active = activeFirst && i === 0;
+    const props = { url: tab.url, active };
+    if (windowId != null) props.windowId = windowId;
     try {
-      await browser.tabs.create({ url: tab.url, active });
+      await browser.tabs.create(props);
     } catch {
       // Skip tabs that can no longer be opened.
     }
@@ -286,15 +271,9 @@ async function saveSweptRecord(record) {
 
 export async function sweepStale() {
   const cfg = getState().config || {};
-  const ctx = await currentTabContext();
+  const { ctx, tabs } = await queryContextTabs();
   const windowId = ctx.windowId ?? currentWindowId;
   const scope = cfg.tabScope === 'all' ? 'all' : 'window';
-  let tabs = [];
-  try {
-    tabs = (await browser.tabs.query({})) || [];
-  } catch {
-    tabs = [];
-  }
 
   const stale = staleTabs(tabs, {
     now: Date.now(),
@@ -331,7 +310,7 @@ export async function sweepStale() {
   armUndo({
     label: `swept ${stale.length} tabs`,
     undoFn: async () => {
-      await recreateTabs(record.tabs);
+      await recreateTabs(record.tabs, { windowId: ctx.windowId });
       const stored = await getStored('swept');
       const list = Array.isArray(stored.swept) ? stored.swept : [];
       await setStored({ swept: list.filter((s) => s && s.id !== record.id) });
@@ -347,15 +326,9 @@ export async function sweepStale() {
 
 export async function closeDuplicates() {
   const cfg = getState().config || {};
-  const ctx = await currentTabContext();
+  const { ctx, tabs } = await queryContextTabs();
   const windowId = ctx.windowId ?? currentWindowId;
   const scope = cfg.tabScope === 'all' ? 'all' : 'window';
-  let tabs = [];
-  try {
-    tabs = (await browser.tabs.query({})) || [];
-  } catch {
-    tabs = [];
-  }
 
   const toClose = [];
   for (const group of duplicateGroups(tabs, { scope, windowId })) {
@@ -378,7 +351,7 @@ export async function closeDuplicates() {
   armUndo({
     label: `closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}`,
     undoFn: async () => {
-      await recreateTabs(closedTabs);
+      await recreateTabs(closedTabs, { windowId: ctx.windowId });
       await refreshCounts();
       await refreshContinue();
     }
@@ -391,15 +364,9 @@ export async function closeDuplicates() {
 // in the tab strip and reload on their next visit.
 export async function discardStale() {
   const cfg = getState().config || {};
-  const ctx = await currentTabContext();
+  const { ctx, tabs } = await queryContextTabs();
   const windowId = ctx.windowId ?? currentWindowId;
   const scope = cfg.tabScope === 'all' ? 'all' : 'window';
-  let tabs = [];
-  try {
-    tabs = (await browser.tabs.query({})) || [];
-  } catch {
-    tabs = [];
-  }
 
   const discardable = discardableTabs(tabs, {
     now: Date.now(),

@@ -15,7 +15,7 @@ import {
   isSearchResultUrl,
   decodeCommandHash
 } from './parse.js';
-import { rankWithBonus, rankAll, isOwnNewTab } from './ranking.js';
+import { rankWithBonus, rankAll, isOwnNewTab, filterTabsByContext } from './ranking.js';
 import { calcResult } from './calc.js';
 import { setPaletteHooks, registerKey } from './keys.js';
 import { FOCUS, enterInsert } from './focus.js';
@@ -23,6 +23,7 @@ import { writeCache, dismissHintRow } from './storage.js';
 import {
   recentTabs,
   recentRows,
+  currentTabContext,
   serializeRecents,
   DEFAULT_RECENT_TAB_COUNT,
   formatTabAge,
@@ -53,6 +54,7 @@ const sources = {
 };
 
 let currentTabId = null;
+let currentIncognito = false;
 let loaded = false;
 let historyTimer = null;
 let historySeq = 0;
@@ -731,7 +733,7 @@ async function currentWindowTabsForCopy() {
   } catch {
     tabs = [];
   }
-  return (Array.isArray(tabs) ? tabs : [])
+  return filterTabsByContext(tabs, currentIncognito)
     .filter((t) => t && t.url && (windowId == null || t.windowId === windowId))
     .filter((t) => !t.url.startsWith('about:') && !isOwnNewTab(t, null))
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
@@ -931,18 +933,13 @@ export async function initPalette() {
     input.addEventListener('input', () => setQuery(input.value));
   }
 
-  try {
-    const self = await browser.tabs.getCurrent();
-    if (self) {
-      currentTabId = self.id;
-      sources.currentWindowId = self.windowId;
-    }
-  } catch {
-    // tabs.getCurrent is unavailable in some contexts; fall back lazily
-  }
+  const context = await currentTabContext();
+  currentTabId = context.tabId;
+  currentIncognito = context.incognito;
+  sources.currentWindowId = context.windowId;
 
   const [tabs, bookmarks, history] = await Promise.all([loadTabs(), loadBookmarks(), loadHistory()]);
-  sources.tabs = tabs;
+  sources.tabs = filterTabsByContext(tabs, currentIncognito);
   sources.bookmarks = bookmarks;
   mergeHistory(history);
   loaded = true;
@@ -954,13 +951,13 @@ export async function initPalette() {
       refreshIfNeeded();
     });
     browser.tabs.onCreated.addListener((tab) => {
-      if (tab && tab.id != null) {
+      if (tab && tab.id != null && Boolean(tab.incognito) === currentIncognito) {
         sources.tabs = [...sources.tabs.filter((t) => t.id !== tab.id), tab];
         refreshIfNeeded();
       }
     });
     browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-      if (!tab) return;
+      if (!tab || Boolean(tab.incognito) !== currentIncognito) return;
       const idx = sources.tabs.findIndex((t) => t.id === tabId);
       if (idx >= 0) sources.tabs[idx] = { ...sources.tabs[idx], ...tab };
       else sources.tabs.push(tab);

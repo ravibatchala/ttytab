@@ -1,5 +1,7 @@
 // Synchronous render cache (localStorage) plus async storage.local helpers.
 
+import { currentTabContext } from './recents.js';
+
 const CACHE_KEY = 'newtab.cache.v1';
 const HINT_KEY = 'newtab.hint.v1';
 const HINT_STATE_KEY = 'newtab.hints.v1';
@@ -94,9 +96,53 @@ export function hintRowVisible(showHints, opens = 0, dismissed = false) {
   return !dismissed && Number(opens) <= 5;
 }
 
+// Private Browsing isolation: Firefox's default spanning mode gives an
+// extension access to both private and regular tabs, while storage.local is
+// shared between them. Private-window page data therefore lives under a
+// `priv:` key prefix; regular windows keep the original keys. Config, links,
+// bangs and sync stay shared (only DATA_STORAGE_KEYS are namespaced).
+export const PRIVATE_DATA_PREFIX = 'priv:';
+export const DATA_STORAGE_KEYS = [
+  'today',
+  'swept',
+  'namedSessions',
+  'savedPages',
+  'readArchive',
+  'readLaterEpoch'
+];
+const PRIVATE_KEYS = new Set(DATA_STORAGE_KEYS);
+
+export function allDataStorageKeys(extra = []) {
+  const out = [];
+  for (const key of extra) {
+    out.push(key);
+    if (PRIVATE_KEYS.has(key)) out.push(`${PRIVATE_DATA_PREFIX}${key}`);
+  }
+  return out;
+}
+
+async function storageContext() {
+  try {
+    const ctx = await currentTabContext();
+    return Boolean(ctx && ctx.incognito);
+  } catch {
+    return false;
+  }
+}
+
+function storedKey(key, incognito) {
+  return incognito && PRIVATE_KEYS.has(key) ? `${PRIVATE_DATA_PREFIX}${key}` : key;
+}
+
 export async function getStored(keys) {
   try {
-    return await browser.storage.local.get(keys);
+    const incognito = await storageContext();
+    const list = Array.isArray(keys) ? keys : [keys];
+    const actual = [...new Set(list.map((k) => storedKey(k, incognito)))];
+    const raw = await browser.storage.local.get(actual);
+    const out = {};
+    for (const key of list) out[key] = raw[storedKey(key, incognito)];
+    return out;
   } catch {
     return {};
   }
@@ -104,7 +150,12 @@ export async function getStored(keys) {
 
 export async function setStored(values) {
   try {
-    await browser.storage.local.set(values);
+    const incognito = await storageContext();
+    const mapped = {};
+    for (const [key, value] of Object.entries(values || {})) {
+      mapped[storedKey(key, incognito)] = value;
+    }
+    await browser.storage.local.set(mapped);
   } catch {
     // Quota errors are surfaced by the caller when it matters.
   }

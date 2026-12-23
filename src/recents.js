@@ -5,6 +5,50 @@ export const DEFAULT_RECENT_TAB_COUNT = 5;
 export const MIN_RECENT_TAB_COUNT = 3;
 export const MAX_RECENT_TAB_COUNT = 8;
 
+// The page's own tab/window context. Cached per page: a document cannot move
+// between normal and private browsing. private flag comes from Tab.incognito
+// (Firefox's spanning-mode property) with Window.incognito as a fallback.
+let pageContextPromise = null;
+
+async function readPageContext() {
+  try {
+    const self = await browser.tabs.getCurrent();
+    if (self) {
+      return {
+        tabId: self.id ?? null,
+        windowId: self.windowId ?? null,
+        incognito: Boolean(self.incognito)
+      };
+    }
+  } catch {
+    // Fall through to active-tab / window probes.
+  }
+  try {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (tab) {
+      return {
+        tabId: tab.id ?? null,
+        windowId: tab.windowId ?? null,
+        incognito: Boolean(tab.incognito)
+      };
+    }
+  } catch {
+    // Fall through to window probe.
+  }
+  try {
+    const win = await browser.windows.getCurrent();
+    if (win) return { tabId: null, windowId: win.id ?? null, incognito: Boolean(win.incognito) };
+  } catch {
+    // No browser context (pure tests).
+  }
+  return { tabId: null, windowId: null, incognito: false };
+}
+
+export function currentTabContext() {
+  if (!pageContextPromise) pageContextPromise = readPageContext();
+  return pageContextPromise;
+}
+
 export function isOwnNewTabUrl(url) {
   return (
     typeof url === 'string' &&

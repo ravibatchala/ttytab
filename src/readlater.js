@@ -8,6 +8,7 @@ import { registerCommand } from './palette.js';
 import { getStored, setStored } from './storage.js';
 import { normalizeLinkUrl } from './links.js';
 import { normalizeUrl } from './tabdebt.js';
+import { currentTabContext } from './recents.js';
 import { armUndo, undoLast, hasPendingUndo } from './undo.js';
 import { refreshContinue, restoreSwept, setSnoozedRestorer } from './sessions.js';
 import {
@@ -291,8 +292,11 @@ export async function saveFromInput(arg) {
 // there would be unreachable). The opened page opens in a new active tab.
 async function openItemTab(url) {
   if (!url) return;
+  const ctx = await currentTabContext();
+  const props = { url, active: true };
+  if (ctx.windowId != null) props.windowId = ctx.windowId;
   try {
-    await browser.tabs.create({ url, active: true });
+    await browser.tabs.create(props);
   } catch {
     // ignore
   }

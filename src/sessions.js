@@ -7,6 +7,8 @@ import { getStored, setStored, writeCache } from './storage.js';
 import { armUndo } from './undo.js';
 import { registerCommand, setNamedSessionRestorer } from './palette.js';
 import { formatWake, reviewDaysFor } from './readlater-core.js';
+import { filterClosedSessionsByContext, tabInContext } from './ranking.js';
+import { currentTabContext } from './recents.js';
 
 const DAY = 86400000;
 export const MAX_NAMED_SESSIONS = 50;
@@ -411,12 +413,14 @@ export async function loadSwept() {
 }
 
 export async function refreshContinue() {
+  const context = await currentTabContext();
   let recent = [];
   try {
     recent = (await browser.sessions.getRecentlyClosed({ maxResults: 25 })) || [];
   } catch {
     recent = [];
   }
+  recent = filterClosedSessionsByContext(recent, context.incognito);
   const swept = await loadSwept();
   const namedSessions = await loadNamedSessions();
   const st = getState();
@@ -452,12 +456,15 @@ export async function restoreSwept(id, { keepRecord = false } = {}) {
     await refreshContinue();
     return;
   }
+  const context = await currentTabContext();
   const tabs = record.tabs.filter((t) => t && t.url);
   const createdIds = [];
   for (let i = 0; i < tabs.length; i++) {
     const active = i === 0;
+    const props = { url: tabs[i].url, active };
+    if (context.windowId != null) props.windowId = context.windowId;
     try {
-      const created = await browser.tabs.create({ url: tabs[i].url, active });
+      const created = await browser.tabs.create(props);
       if (created && created.id != null) createdIds.push(created.id);
     } catch {
       // Skip tabs that can no longer be opened.
@@ -498,10 +505,13 @@ export async function restoreNamedSession(id) {
     await refreshContinue();
     return false;
   }
+  const context = await currentTabContext();
   for (let i = 0; i < record.tabs.length; i++) {
     const tab = record.tabs[i];
+    const props = { url: tab.url, active: i === 0 };
+    if (context.windowId != null) props.windowId = context.windowId;
     try {
-      await browser.tabs.create({ url: tab.url, active: i === 0 });
+      await browser.tabs.create(props);
     } catch {
       // Skip tabs that can no longer be opened.
     }
@@ -511,21 +521,8 @@ export async function restoreNamedSession(id) {
 }
 
 async function currentWindowTabs() {
-  let windowId = null;
-  try {
-    const self = await browser.tabs.getCurrent();
-    if (self) windowId = self.windowId;
-  } catch {
-    // fall through
-  }
-  if (windowId == null) {
-    try {
-      const [active] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (active) windowId = active.windowId;
-    } catch {
-      // ignore
-    }
-  }
+  const context = await currentTabContext();
+  const windowId = context.windowId;
   let tabs = [];
   try {
     tabs = (await browser.tabs.query({})) || [];
@@ -533,7 +530,7 @@ async function currentWindowTabs() {
     tabs = [];
   }
   return (Array.isArray(tabs) ? tabs : [])
-    .filter((t) => t && (windowId == null || t.windowId === windowId))
+    .filter((t) => t && tabInContext(t, context.incognito) && (windowId == null || t.windowId === windowId))
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
 }
 
@@ -550,10 +547,13 @@ function snapshotTabs(tabs) {
 }
 
 async function recreateParkedTabs(tabs) {
+  const context = await currentTabContext();
   for (const tab of tabs) {
     if (!tab || !tab.url) continue;
+    const props = { url: tab.url, active: false };
+    if (context.windowId != null) props.windowId = context.windowId;
     try {
-      await browser.tabs.create({ url: tab.url, active: false });
+      await browser.tabs.create(props);
     } catch {
       // Skip tabs that can no longer be opened.
     }

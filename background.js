@@ -16,7 +16,7 @@ import {
   escapeOmniboxText,
   omniboxDescription
 } from './src/parse.js';
-import { rankAll } from './src/ranking.js';
+import { rankAll, filterTabsByContext } from './src/ranking.js';
 import { recentTabs } from './src/recents.js';
 
 const DEFAULT_LINKS = [
@@ -190,6 +190,7 @@ async function suggestionsFor(text, seq) {
   const active = await activeTab();
   const currentId = active?.id ?? null;
   const currentWindowId = active?.windowId ?? null;
+  const incognito = Boolean(active?.incognito);
 
   if (parsed.kind === 'empty') {
     let tabs = [];
@@ -198,6 +199,7 @@ async function suggestionsFor(text, seq) {
     } catch {
       tabs = [];
     }
+    tabs = filterTabsByContext(tabs, incognito);
     if (seq !== suggestSeq) return [];
     const recent = recentTabs(tabs, {
       currentWindowId,
@@ -229,12 +231,13 @@ async function suggestionsFor(text, seq) {
     ];
   }
 
-  const [tabs, bookmarks, history] = await Promise.all([
+  const [rawTabs, bookmarks, history] = await Promise.all([
     safeCall(() => browser.tabs.query({}), []),
     bookmarksForSuggestions(),
     safeCall(() => browser.history.search({ text: parsed.text, startTime: 0, maxResults: 100 }), [])
   ]);
   if (seq !== suggestSeq) return [];
+  const tabs = filterTabsByContext(rawTabs, incognito);
   const ranked = rankAll(
     parsed.text,
     { tabs, bookmarks, history, namedSessions: [] },
@@ -280,6 +283,9 @@ function isBlankTab(tab) {
 async function enterTab(id) {
   const target = await browser.tabs.get(Number(id));
   const typed = await activeTab();
+  // Suggestions are filtered by context, but guard again: a normal omnibox
+  // session must never activate a private tab (or vice versa).
+  if (Boolean(target.incognito) !== Boolean(typed?.incognito)) return;
   await browser.tabs.update(target.id, { active: true });
   if (target.windowId != null) await browser.windows.update(target.windowId, { focused: true });
   if (typed && typed.id !== target.id && isBlankTab(typed)) {
@@ -292,15 +298,13 @@ async function enterTab(id) {
 }
 
 async function openUrlWithDisposition(url, disposition) {
-  if (disposition === 'newForegroundTab') {
-    await browser.tabs.create({ url, active: true });
-    return;
-  }
-  if (disposition === 'newBackgroundTab') {
-    await browser.tabs.create({ url, active: false });
-    return;
-  }
   const current = await activeTab();
+  if (disposition === 'newForegroundTab' || disposition === 'newBackgroundTab') {
+    const props = { url, active: disposition === 'newForegroundTab' };
+    if (current && current.windowId != null) props.windowId = current.windowId;
+    await browser.tabs.create(props);
+    return;
+  }
   if (current && current.id != null) await browser.tabs.update(current.id, { url });
   else await browser.tabs.create({ url, active: true });
 }
@@ -308,8 +312,11 @@ async function openUrlWithDisposition(url, disposition) {
 async function searchWithDisposition(query, disposition) {
   const q = String(query ?? '');
   if (!q) return;
+  const current = await activeTab();
   if (disposition === 'newForegroundTab' || disposition === 'newBackgroundTab') {
-    const tab = await browser.tabs.create({ active: disposition === 'newForegroundTab' });
+    const props = { active: disposition === 'newForegroundTab' };
+    if (current && current.windowId != null) props.windowId = current.windowId;
+    const tab = await browser.tabs.create(props);
     try {
       await browser.search.search({ query: q, tabId: tab.id });
     } catch {
@@ -317,7 +324,6 @@ async function searchWithDisposition(query, disposition) {
     }
     return;
   }
-  const current = await activeTab();
   if (current && current.id != null) await browser.search.search({ query: q, tabId: current.id });
   else await browser.search.search({ query: q });
 }
