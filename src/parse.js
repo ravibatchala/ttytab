@@ -37,6 +37,35 @@ export function domainOf(url) {
   }
 }
 
+// Address-bar suggestion description: title plus short hostname, never the
+// full URL/query. Untitled rows use hostname + path with query/hash removed.
+export function omniboxDescription(item) {
+  const title = String(item?.title || '').trim();
+  const rawUrl = String(item?.url || '').trim();
+  let host = '';
+  let short = '';
+  if (rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        host = u.hostname.replace(/^www\./, '');
+        const port = u.port ? `:${u.port}` : '';
+        const path = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
+        short = `${host}${port}${path}`;
+        if (short.length > 52) short = `${short.slice(0, 51)}\u2026`;
+      }
+    } catch {
+      // fall through to the raw text
+    }
+  }
+  if (!short) short = rawUrl;
+  const titleIsUrl = /^https?:\/\//i.test(title);
+  const cleanTitle = title && !titleIsUrl && title !== rawUrl && title !== short && title !== host ? title : '';
+  if (cleanTitle && host) return `${cleanTitle} \u2014 ${host}`;
+  if (cleanTitle) return cleanTitle;
+  return short || host || title || rawUrl;
+}
+
 // Accept explicit http(s) URLs, localhost, and domain-like strings.
 export function urlFromQuery(query) {
   const q = String(query ?? '').trim();
@@ -222,6 +251,12 @@ export function encodeUrlContent(url) {
   return `url:${url}`;
 }
 
+// URL suggestions are sent to Firefox as a short opaque token so its action
+// line shows `tt open:1` instead of the full URL (and its query string).
+export function encodeOpenContent(token) {
+  return `open:${token}`;
+}
+
 export function encodeCmdContent(command) {
   return `cmd:${command}`;
 }
@@ -241,6 +276,7 @@ export function decodeOmniboxContent(content) {
     return { type: 'tab', id: raw !== '' && Number.isFinite(n) && String(n) === raw ? n : raw };
   }
   if (s.startsWith('url:')) return { type: 'url', url: s.slice(4) };
+  if (s.startsWith('open:')) return { type: 'open', token: s.slice(5) };
   if (s.startsWith('cmd:')) return { type: 'cmd', text: s.slice(4) };
   if (s.startsWith('search:')) return { type: 'search', text: s.slice(7) };
   return { type: 'search', text: s };

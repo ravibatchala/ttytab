@@ -89,7 +89,7 @@ export function namedSessionRow(session, positions) {
   return {
     tag: 'ses',
     title: session?.name || 'named session',
-    note: `${n} ${n === 1 ? 'tab' : 'tabs'}`,
+    note: `${n} ${n === 1 ? 'tab' : 'tabs'}${session?.pinnedSlot ? ` \u00b7 slot ${session.pinnedSlot}` : ''}`,
     positions: positions || [],
     kind: 'named',
     payload: { id: session?.id }
@@ -190,7 +190,7 @@ const commands = [
   {
     name: 'audio',
     usage: '/audio',
-    description: 'List audible or muted tabs',
+    description: 'List audible or muted tabs; Enter jumps to the tab',
     build: (arg, src, now) => audioRows(src.tabs, src.currentId, now)
   },
   {

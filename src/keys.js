@@ -51,6 +51,7 @@ const paletteHints = [
   { display: '\u2191 \u2193', label: 'Move selection' },
   { display: '\u23ce', label: 'Open' },
   { display: 'shift \u23ce', label: 'Open in a new tab' },
+  { display: 'alt \u23ce', label: 'Toggle mute on the selected open tab' },
   { display: 'ctrl j / ctrl k', label: 'Move selection' },
   { display: 'esc', label: 'Clear, then back to normal' }
 ];

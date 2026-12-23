@@ -57,11 +57,12 @@ export function defaultConfig() {
     bangs: DEFAULT_BANGS.map((b) => ({ ...b })),
     bangsEnabled: true,
     showHints: 'auto',
+    uiScale: 'normal',
     syncSettings: false
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled', 'showHints', 'syncSettings'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled', 'showHints', 'uiScale', 'syncSettings'];
 const MAX_LINKS = 30;
 
 function isPlainObject(v) {
@@ -143,6 +144,7 @@ export function validateConfig(raw) {
   if (typeof raw.keepAfterOpening !== 'boolean') errors.push('keepAfterOpening: must be true or false');
   if (typeof raw.bangsEnabled !== 'boolean') errors.push('bangsEnabled: must be true or false');
   if (!['auto', 'always', 'never'].includes(raw.showHints)) errors.push('showHints: must be auto, always or never');
+  if (!['compact', 'normal', 'wide'].includes(raw.uiScale)) errors.push('uiScale: must be compact, normal or wide');
   if (typeof raw.syncSettings !== 'boolean') errors.push('syncSettings: must be true or false');
   const bangs = validateBangsList(raw.bangs, errors);
 
@@ -170,6 +172,7 @@ export function validateConfig(raw) {
       bangs,
       bangsEnabled: raw.bangsEnabled,
       showHints: raw.showHints,
+      uiScale: raw.uiScale,
       syncSettings: raw.syncSettings
     }
   };
@@ -218,7 +221,8 @@ export function applyConfig(config) {
     ...themeCachePatch(config, prefersDarkScheme(), getState().firefoxTheme),
     clock12h: config.clock12h,
     links: config.links,
-    showHints: config.showHints
+    showHints: config.showHints,
+    uiScale: config.uiScale
   });
   setStored({ config });
   refreshCounts();
@@ -799,6 +803,15 @@ function buildGeneralSection(cfg) {
     cfg.showHints,
     (v) => updateConfig((c) => { c.showHints = v; })
   );
+  const scale = selectControl(
+    [
+      { value: 'compact', label: 'compact' },
+      { value: 'normal', label: 'normal' },
+      { value: 'wide', label: 'wide' }
+    ],
+    cfg.uiScale,
+    (v) => updateConfig((c) => { c.uiScale = v; })
+  );
   const themeField = make('div', 'cfg-theme-field');
   themeField.append(theme, buildThemeSwatches(cfg));
   const resolved = resolveTheme(cfg.theme, {
@@ -814,7 +827,8 @@ function buildGeneralSection(cfg) {
   return section('General', [
     row('theme', themeField),
     row('clock', clock),
-    row('hint row', hints, 'showHints: auto shows the first 5 page opens and hides after any slash command; always or never override')
+    row('hint row', hints, 'showHints: auto shows the first 5 page opens and hides after any slash command; always or never override'),
+    row('layout size', scale, 'uiScale: compact / normal / wide text scale and column width')
   ]);
 }
 
@@ -1045,7 +1059,8 @@ export function buildDataSection() {
   buildSyncRows(children);
   for (const session of getState().namedSessions || []) {
     const r = make('div', 'cfg-row cfg-named-session');
-    r.append(make('span', 'cfg-label', `session: ${session.name}`));
+    const slotNote = session.pinnedSlot ? ` (Continue slot ${session.pinnedSlot})` : '';
+    r.append(make('span', 'cfg-label', `session: ${session.name}${slotNote}`));
     const field = make('div', 'cfg-field');
     const remove = make('button', 'cfg-btn cfg-remove-session', 'remove');
     remove.type = 'button';
@@ -1195,7 +1210,7 @@ export async function resetAllData() {
     hintOpens: 1,
     hintDismissed: false
   });
-  writeCache({ ...themeCachePatch(cfg), clock12h: false, links: cfg.links, today: '' });
+  writeCache({ ...themeCachePatch(cfg), clock12h: false, links: cfg.links, showHints: cfg.showHints, uiScale: cfg.uiScale, today: '' });
   importErrors = [];
   rawErrors = [];
   rawMode = false;
@@ -1360,7 +1375,8 @@ export async function initConfig() {
     ...themeCachePatch(cfg, prefersDarkScheme(), getState().firefoxTheme),
     clock12h: cfg.clock12h,
     links: cfg.links,
-    showHints: cfg.showHints
+    showHints: cfg.showHints,
+    uiScale: cfg.uiScale
   });
   await initSync(cfg);
 }

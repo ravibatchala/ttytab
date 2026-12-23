@@ -2,7 +2,7 @@ import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
-import { restoreSlot, relativeTime, removeNamedSession, restoreNamedSession, toggleNamedPin } from './sessions.js';
+import { restoreSlot, relativeTime, removeNamedSession, restoreNamedSession, setNamedPin, CONTINUE_SLOTS } from './sessions.js';
 import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
@@ -39,8 +39,14 @@ const PILLS = {
   insert: 'INSERT'
 };
 
+const PILL_TITLES = {
+  urlbar: 'Focus is in the address bar. Press Esc to use ttytab shortcuts.',
+  normal: 'Shortcuts are active. Press / to search.',
+  insert: 'Typing in the prompt.'
+};
+
 const PLACEHOLDERS = {
-  urlbar: 'press esc, then / to search',
+  urlbar: 'press esc for shortcuts',
   normal: 'press / to search, or hit a key to jump',
   insert: 'search tabs, bookmarks and history, or type /'
 };
@@ -67,6 +73,13 @@ export function applyTokens(resolved) {
 // Accepts a theme choice from config (auto, a built-in id or custom), or a
 // pre-resolved palette from the synchronous cache. Legacy v1 dark/light values
 // still resolve to the default themes.
+export function applyUiScale(scale) {
+  const value = scale === 'compact' || scale === 'wide' ? scale : 'normal';
+  if (document.documentElement.dataset.uiScale !== value) {
+    document.documentElement.dataset.uiScale = value;
+  }
+}
+
 export function applyTheme(theme, custom = null, firefoxTheme = null) {
   const resolved =
     theme && typeof theme === 'object' && theme.tokens
@@ -183,7 +196,7 @@ function renderContinue(state) {
   if (!body) return;
   const slots = state.continueSlots || [];
   const sig = JSON.stringify([
-    slots.map((s) => [s.kind, s.title, s.meta, s.minor, s.action, s.sessionId || s.id || '']),
+    slots.map((s) => [s.kind, s.slot || '', s.pinnedSlot || '', s.title, s.meta, s.minor, s.action, s.sessionId || s.id || '']),
     state.firstRunHint
   ]);
   if (sig === lastContinueSig) return;
@@ -203,24 +216,26 @@ function renderContinue(state) {
   }
 
   const top = slots[0];
+  const topSlot = Number.isInteger(top.slot) ? top.slot : 1;
   const card = make('button', 'slot-main');
   card.type = 'button';
-  card.setAttribute('aria-label', `Restore ${top.title}, key 1`);
-  card.append(keycap('1'));
+  card.setAttribute('aria-label', `Restore ${top.title}, key ${topSlot}`);
+  card.append(keycap(String(topSlot)));
   const title = make('span', 'slot-title', top.title);
   title.title = top.title;
   card.append(title, make('span', 'slot-meta', top.meta), make('span', 'slot-gap'), make('span', 'slot-action', top.action));
-  card.addEventListener('click', () => restoreSlot(0));
+  card.addEventListener('click', () => restoreSlot(topSlot - 1));
   frag.append(card);
 
   if (slots.length > 1) {
     const minor = make('div', 'slots-minor');
     slots.slice(1).forEach((slot, i) => {
+      const slotNo = Number.isInteger(slot.slot) ? slot.slot : i + 2;
       const btn = make('button', 'slot-minor');
       btn.type = 'button';
-      btn.setAttribute('aria-label', `Restore ${slot.minor}, key ${i + 2}`);
-      btn.append(keycap(String(i + 2)), make('span', 'slot-text', slot.minor));
-      btn.addEventListener('click', () => restoreSlot(i + 1));
+      btn.setAttribute('aria-label', `Restore ${slot.minor}, key ${slotNo}`);
+      btn.append(keycap(String(slotNo)), make('span', 'slot-text', slot.minor));
+      btn.addEventListener('click', () => restoreSlot(slotNo - 1));
       minor.append(btn);
     });
     frag.append(minor);
@@ -583,12 +598,14 @@ function renderDrawer(state) {
   // Snoozed items leave the drawer until their snooze time comes due.
   const swept = (state.swept || []).filter((s) => !isActivelySnoozed(s, now));
   const saved = (state.savedPages || []).filter((p) => !isActivelySnoozed(p, now));
-  const named = state.namedSessions || [];
+  const named = [...(state.namedSessions || [])].sort(
+    (a, b) => (a.pinnedSlot || 99) - (b.pinnedSlot || 99) || (b.createdAt || 0) - (a.createdAt || 0)
+  );
   const sig = JSON.stringify([
     mode,
     (state.swept || []).map((s) => [s.id, s.title || '', s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
     (state.savedPages || []).map((p) => [p.id, p.url, p.title, p.savedAt, p.lastTouchedAt, p.snoozedUntil]),
-    named.map((n) => [n.id, n.name, n.origin, n.createdAt, n.tabs.length, n.pinned ? 1 : 0, n.pinnedAt || 0]),
+    named.map((n) => [n.id, n.name, n.origin, n.createdAt, n.tabs.length, n.pinnedSlot || 0]),
     archive.map((a) => [a.id, a.kind, a.archivedAt, a.url || '', a.tabs ? a.tabs.length : 0]),
     [...expandedSwept],
     reviewDaysFor(state.config),
@@ -697,21 +714,34 @@ function renderDrawer(state) {
       name.title = `Restore ${session.name}`;
       name.setAttribute('aria-label', `Restore named session ${session.name}`);
       name.addEventListener('click', () => restoreNamedSession(session.id));
-      const origin = session.origin === 'park' ? 'parked' : 'saved';
+      const origin = session.origin === 'park' ? 'parked (closed)' : 'saved (kept open)';
       const sub = make(
         'span',
         'drawer-sub',
-        `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)} \u00b7 ${origin}${session.pinned ? ' \u00b7 pinned' : ''}`
+        `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)} \u00b7 ${origin}${session.pinnedSlot ? ` \u00b7 pinned slot ${session.pinnedSlot}` : ''}`
       );
-      const pin = make('button', 'drawer-remove drawer-pin', session.pinned ? 'unpin' : 'pin');
-      pin.type = 'button';
-      pin.setAttribute('aria-label', `${session.pinned ? 'Unpin' : 'Pin'} named session ${session.name} to continue`);
-      pin.addEventListener('click', () => toggleNamedPin(session.id));
+      const slotControls = make('span', 'drawer-pin');
+      slotControls.append(make('span', 'drawer-pin-label', 'pin'));
+      for (const slotNo of CONTINUE_SLOTS) {
+        const active = session.pinnedSlot === slotNo;
+        const slotBtn = make('button', `drawer-slot${active ? ' is-active' : ''}`, String(slotNo));
+        slotBtn.type = 'button';
+        slotBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        slotBtn.setAttribute(
+          'aria-label',
+          active
+            ? `Unpin named session ${session.name} from Continue slot ${slotNo}`
+            : `Pin named session ${session.name} to Continue slot ${slotNo}`
+        );
+        slotBtn.title = active ? `unpin from Continue slot ${slotNo}` : `pin to Continue slot ${slotNo}`;
+        slotBtn.addEventListener('click', () => setNamedPin(session.id, active ? 0 : slotNo));
+        slotControls.append(slotBtn);
+      }
       const remove = make('button', 'drawer-remove', 'remove');
       remove.type = 'button';
       remove.setAttribute('aria-label', `Remove named session ${session.name}`);
       remove.addEventListener('click', () => removeNamedSession(session.id));
-      row.append(name, sub, pin, remove);
+      row.append(name, sub, slotControls, remove);
       group.append(row);
     }
     frag.append(group);
@@ -855,6 +885,7 @@ function renderHintRow(state) {
 }
 
 function render(state) {
+  applyUiScale(state.config?.uiScale || 'normal');
   if (state.config) applyTheme(state.config.theme, state.config.customTheme, state.firefoxTheme);
   renderHintRow(state);
   syncFirefoxTheme(state);
@@ -864,7 +895,10 @@ function render(state) {
     paintClock();
   }
   document.body.className = `state-${state.focus}`;
-  if (els.pill) els.pill.textContent = PILLS[state.focus] || PILLS.normal;
+  if (els.pill) {
+    els.pill.textContent = PILLS[state.focus] || PILLS.normal;
+    els.pill.title = PILL_TITLES[state.focus] || '';
+  }
   if (els.prompt) {
     els.prompt.placeholder = PLACEHOLDERS[state.focus] || PLACEHOLDERS.normal;
     els.prompt.setAttribute('aria-expanded', state.paletteOpen ? 'true' : 'false');

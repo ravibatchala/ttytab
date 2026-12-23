@@ -8,12 +8,13 @@ import {
   withXBang,
   parseOmniboxInput,
   encodeTabContent,
-  encodeUrlContent,
+  encodeOpenContent,
   encodeCmdContent,
   encodeSearchContent,
   decodeOmniboxContent,
   commandHash,
-  escapeOmniboxText
+  escapeOmniboxText,
+  omniboxDescription
 } from './src/parse.js';
 import { rankAll } from './src/ranking.js';
 import { recentTabs } from './src/recents.js';
@@ -84,10 +85,7 @@ async function configForOmnibox() {
 }
 
 function describeItem(item) {
-  const title = String(item?.title || item?.url || '').trim();
-  const url = String(item?.url || '').trim();
-  if (title && url && title !== url) return `${title} — ${url}`;
-  return title || url;
+  return omniboxDescription(item);
 }
 
 function flattenBookmarks(nodes, out) {
@@ -97,7 +95,93 @@ function flattenBookmarks(nodes, out) {
   }
 }
 
+const BOOKMARKS_TTL_MS = 5000;
+let bookmarksCache = { at: 0, items: [] };
+
+function invalidateBookmarksCache() {
+  bookmarksCache = { at: 0, items: [] };
+}
+
+async function bookmarksForSuggestions() {
+  const now = Date.now();
+  if (bookmarksCache.at && now - bookmarksCache.at < BOOKMARKS_TTL_MS) return bookmarksCache.items;
+  let tree = [];
+  try {
+    tree = (await browser.bookmarks.getTree()) || [];
+  } catch {
+    tree = [];
+  }
+  const items = [];
+  flattenBookmarks(tree, items);
+  bookmarksCache = { at: Date.now(), items };
+  return items;
+}
+
+for (const eventName of ['onCreated', 'onChanged', 'onRemoved', 'onMoved', 'onImportBegan', 'onImportEnded']) {
+  try {
+    if (browser.bookmarks && browser.bookmarks[eventName] && typeof browser.bookmarks[eventName].addListener === 'function') {
+      browser.bookmarks[eventName].addListener(invalidateBookmarksCache);
+    }
+  } catch {
+    // Bookmark invalidation listeners are best effort.
+  }
+}
+
+async function safeCall(fn, fallback) {
+  try {
+    const value = await fn();
+    return value == null ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+
 let suggestSeq = 0;
+let suggestTimer = null;
+
+// Short-lived map from an opaque `open:<n>` suggestion token to its URL.
+// Memory handles the common immediate pick; storage.session covers an event
+// page restart between suggestions appearing and the user pressing Enter.
+const OMNI_OPEN_KEY = 'ttytab.omnibox.open.v1';
+let openTargets = {};
+
+function rememberOpenTargets(targets) {
+  openTargets = targets;
+  try {
+    if (browser.storage && browser.storage.session && typeof browser.storage.session.set === 'function') {
+      void browser.storage.session.set({ [OMNI_OPEN_KEY]: targets }).catch(() => {});
+    }
+  } catch {
+    // Session storage is only a restart bridge; memory is enough normally.
+  }
+}
+
+async function resolveOpenTarget(token) {
+  if (token != null && Object.prototype.hasOwnProperty.call(openTargets, token)) return openTargets[token];
+  try {
+    if (browser.storage && browser.storage.session && typeof browser.storage.session.get === 'function') {
+      const stored = await browser.storage.session.get(OMNI_OPEN_KEY);
+      const targets = stored && stored[OMNI_OPEN_KEY];
+      if (targets && token != null && Object.prototype.hasOwnProperty.call(targets, token)) return targets[token];
+    }
+  } catch {
+    // Ignore a missing session area.
+  }
+  return '';
+}
+
+function nextOpenContent(url, targets) {
+  const token = String(Object.keys(targets).length + 1);
+  targets[token] = url;
+  return encodeOpenContent(token);
+}
+
+function cancelPendingSuggestions() {
+  if (suggestTimer !== null) {
+    clearTimeout(suggestTimer);
+    suggestTimer = null;
+  }
+}
 
 async function suggestionsFor(text, seq) {
   const cfg = await configForOmnibox();
@@ -126,9 +210,12 @@ async function suggestionsFor(text, seq) {
     }));
   }
   if (parsed.kind === 'bang') {
+    const targets = {};
+    const content = nextOpenContent(parsed.url, targets);
+    rememberOpenTargets(targets);
     return [
       {
-        content: encodeUrlContent(parsed.url),
+        content,
         description: escapeOmniboxText(parsed.title)
       }
     ];
@@ -142,26 +229,15 @@ async function suggestionsFor(text, seq) {
     ];
   }
 
-  let tabs = [];
-  let tree = [];
-  let history = [];
-  try {
-    [tabs, tree, history] = await Promise.all([
-      browser.tabs.query({}),
-      browser.bookmarks.getTree(),
-      browser.history.search({ text: parsed.text, startTime: 0, maxResults: 100 })
-    ]);
-  } catch {
-    tabs = [];
-    tree = [];
-    history = [];
-  }
+  const [tabs, bookmarks, history] = await Promise.all([
+    safeCall(() => browser.tabs.query({}), []),
+    bookmarksForSuggestions(),
+    safeCall(() => browser.history.search({ text: parsed.text, startTime: 0, maxResults: 100 }), [])
+  ]);
   if (seq !== suggestSeq) return [];
-  const bookmarks = [];
-  flattenBookmarks(tree, bookmarks);
   const ranked = rankAll(
     parsed.text,
-    { tabs: tabs || [], bookmarks, history: history || [], namedSessions: [] },
+    { tabs, bookmarks, history, namedSessions: [] },
     {
       maxResults: 5,
       currentId,
@@ -171,15 +247,17 @@ async function suggestionsFor(text, seq) {
     }
   );
   const rows = [];
+  const targets = {};
   for (const r of ranked.tabs) {
     rows.push({ content: encodeTabContent(r.item.id), description: escapeOmniboxText(describeItem(r.item)) });
   }
   for (const r of ranked.bookmarks) {
-    rows.push({ content: encodeUrlContent(r.item.url), description: escapeOmniboxText(describeItem(r.item)) });
+    rows.push({ content: nextOpenContent(r.item.url, targets), description: escapeOmniboxText(describeItem(r.item)) });
   }
   for (const r of ranked.history) {
-    rows.push({ content: encodeUrlContent(r.item.url), description: escapeOmniboxText(describeItem(r.item)) });
+    rows.push({ content: nextOpenContent(r.item.url, targets), description: escapeOmniboxText(describeItem(r.item)) });
   }
+  rememberOpenTargets(targets);
   const list = rows.slice(0, 5);
   list.push({
     content: encodeSearchContent(parsed.text),
@@ -251,8 +329,8 @@ async function handleInputEntered(rawContent, disposition) {
       await enterTab(decoded.id);
       return;
     }
-    if (decoded.type === 'url') {
-      const url = String(decoded.url || '');
+    if (decoded.type === 'url' || decoded.type === 'open') {
+      const url = decoded.type === 'open' ? await resolveOpenTarget(decoded.token) : String(decoded.url || '');
       let parsedUrl;
       try {
         parsedUrl = new URL(url);
@@ -288,22 +366,36 @@ function resetDefaultSuggestion() {
 
 resetDefaultSuggestion();
 browser.omnibox.onInputStarted.addListener(() => {
+  cancelPendingSuggestions();
+  suggestSeq += 1;
   resetDefaultSuggestion();
 });
 browser.omnibox.onInputCancelled.addListener(() => {
+  cancelPendingSuggestions();
+  suggestSeq += 1;
   resetDefaultSuggestion();
 });
+// A short debounce keeps fast typing from querying tabs/history on every
+// keystroke; the seq guard drops any late response from an older query.
+const SUGGESTION_DEBOUNCE_MS = 80;
 browser.omnibox.onInputChanged.addListener((text, suggest) => {
   const seq = ++suggestSeq;
-  suggestionsFor(text, seq)
-    .then((list) => {
-      if (seq !== suggestSeq) return;
-      suggest(list);
-    })
-    .catch(() => {
-      if (seq === suggestSeq) suggest([]);
-    });
+  cancelPendingSuggestions();
+  suggestTimer = setTimeout(() => {
+    suggestTimer = null;
+    if (seq !== suggestSeq) return;
+    suggestionsFor(text, seq)
+      .then((list) => {
+        if (seq !== suggestSeq) return;
+        suggest(list);
+      })
+      .catch(() => {
+        if (seq === suggestSeq) suggest([]);
+      });
+  }, SUGGESTION_DEBOUNCE_MS);
 });
 browser.omnibox.onInputEntered.addListener((text, disposition) => {
+  cancelPendingSuggestions();
+  suggestSeq += 1;
   void handleInputEntered(text, disposition);
 });

@@ -10,6 +10,7 @@ import { formatWake, reviewDaysFor } from './readlater-core.js';
 
 const DAY = 86400000;
 export const MAX_NAMED_SESSIONS = 50;
+export const CONTINUE_SLOTS = [1, 2, 3];
 
 export function formatParkedTitle(now = Date.now()) {
   const d = new Date(now);
@@ -52,6 +53,7 @@ export function normalizeNamedSession(raw) {
     }));
   if (!tabs.length) return null;
   const now = Date.now();
+  const pinnedSlot = Number.isInteger(raw.pinnedSlot) && CONTINUE_SLOTS.includes(raw.pinnedSlot) ? raw.pinnedSlot : 0;
   return {
     id: raw.id,
     name,
@@ -59,17 +61,69 @@ export function normalizeNamedSession(raw) {
     createdAt: Number.isFinite(raw.createdAt) && raw.createdAt > 0 ? raw.createdAt : now,
     savedAt: Number.isFinite(raw.savedAt) && raw.savedAt > 0 ? raw.savedAt : now,
     lastTouchedAt: Number.isFinite(raw.lastTouchedAt) && raw.lastTouchedAt > 0 ? raw.lastTouchedAt : now,
-    ...(raw.pinned
-      ? { pinned: true, pinnedAt: Number.isFinite(raw.pinnedAt) && raw.pinnedAt > 0 ? raw.pinnedAt : now }
-      : {}),
+    ...(pinnedSlot ? { pinnedSlot } : {}),
     tabs
+  };
+}
+
+// A pure slot assignment: one named session per Continue slot 1..3. Pinning a
+// session to an occupied slot replaces that slot's previous owner; slot 0
+// clears the pin. Returns the new list plus a small summary for the toast.
+export function setNamedPinSlot(list, id, slot) {
+  const items = Array.isArray(list) ? list : [];
+  const target = items.find((s) => s && s.id === id);
+  if (!target) return { list: items, changed: false };
+  const nextSlot = Number.isInteger(slot) && CONTINUE_SLOTS.includes(slot) ? slot : 0;
+  const current = target.pinnedSlot || 0;
+  if (current === nextSlot) {
+    return { list: items, changed: false, name: target.name, slot: nextSlot, replaced: null };
+  }
+  const replaced = nextSlot ? items.find((s) => s && s.id !== id && s.pinnedSlot === nextSlot) : null;
+  const next = items.map((s) => {
+    if (!s) return s;
+    if (s.id === id) {
+      if (!nextSlot) {
+        const { pinnedSlot: _pinnedSlot, ...rest } = s;
+        return rest;
+      }
+      return { ...s, pinnedSlot: nextSlot };
+    }
+    if (nextSlot && s.pinnedSlot === nextSlot) {
+      const { pinnedSlot: _pinnedSlot, ...rest } = s;
+      return rest;
+    }
+    return s;
+  });
+  return {
+    list: next,
+    changed: true,
+    name: target.name,
+    slot: nextSlot,
+    replaced: replaced ? replaced.name : null
   };
 }
 
 export async function loadNamedSessions() {
   const stored = await getStored('namedSessions');
   const list = Array.isArray(stored.namedSessions) ? stored.namedSessions : [];
-  return list.map(normalizeNamedSession).filter(Boolean);
+  const parsed = [];
+  const used = new Set();
+  for (const raw of list) {
+    const session = normalizeNamedSession(raw);
+    if (!session) continue;
+    if (session.pinnedSlot) used.add(session.pinnedSlot);
+    // Migrate the interim boolean pin from pre-release builds to the first
+    // free fixed slot; a collision simply leaves the later record unpinned.
+    parsed.push({ session, legacyPinned: Boolean(raw && raw.pinned && !session.pinnedSlot) });
+  }
+  for (const entry of parsed) {
+    if (!entry.legacyPinned) continue;
+    const free = CONTINUE_SLOTS.find((n) => !used.has(n));
+    if (!free) continue;
+    entry.session.pinnedSlot = free;
+    used.add(free);
+  }
+  return parsed.map((entry) => entry.session);
 }
 
 export function relativeTime(timestamp, now = Date.now()) {
@@ -194,8 +248,9 @@ function decorateSlot(candidate, now) {
       id: candidate.id,
       time: candidate.time,
       tabs,
+      ...(candidate.pinnedSlot ? { pinnedSlot: candidate.pinnedSlot } : {}),
       title: candidate.title,
-      meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
+      meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}${candidate.pinnedSlot ? ` \u00b7 pinned slot ${candidate.pinnedSlot}` : ''}`,
       minor: `${candidate.title} \u00b7 ${rel}`,
       action: 'restore all'
     };
@@ -286,20 +341,28 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     });
   }
   // /park <name> named sessions appear in Continue by recency; /save
-  // sessions stay in palette search and the drawer unless starred/pinned.
+  // sessions stay in palette search and the drawer unless pinned. A pinned
+  // named session reserves its fixed Continue slot 1, 2 or 3.
+  const pinnedBySlot = new Map();
   for (const s of Array.isArray(options.namedSessions) ? options.namedSessions : []) {
-    if (!s || (s.origin !== 'park' && !s.pinned) || !Array.isArray(s.tabs)) continue;
+    if (!s || !Array.isArray(s.tabs)) continue;
+    const slot = Number.isInteger(s.pinnedSlot) && CONTINUE_SLOTS.includes(s.pinnedSlot) ? s.pinnedSlot : 0;
+    if (!slot && s.origin !== 'park') continue;
     const tabs = withoutOwnPages(s.tabs, extensionUrl);
     if (!tabs.length) continue;
-    candidates.push({
+    const candidate = {
       kind: 'named',
       id: s.id,
       tabs,
       time: Number.isFinite(s.createdAt) ? s.createdAt : 0,
       title: s.name || 'named session',
-      pinned: Boolean(s.pinned),
-      pinTime: Number.isFinite(s.pinnedAt) ? s.pinnedAt : 0
-    });
+      ...(slot ? { pinnedSlot: slot } : {})
+    };
+    if (slot) {
+      if (!pinnedBySlot.has(slot)) pinnedBySlot.set(slot, candidate);
+    } else {
+      candidates.push(candidate);
+    }
   }
   // Saved pages wake up the same way once their snooze time has passed.
   for (const page of Array.isArray(options.savedPages) ? options.savedPages : []) {
@@ -316,14 +379,19 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     });
   }
 
-  candidates.sort((a, b) => {
-    const ap = a.kind === 'named' && a.pinned ? 1 : 0;
-    const bp = b.kind === 'named' && b.pinned ? 1 : 0;
-    if (ap !== bp) return bp - ap;
-    if (ap) return (a.pinTime || 0) - (b.pinTime || 0);
-    return b.time - a.time;
-  });
-  return candidates.slice(0, Math.max(0, limit)).map((c) => decorateSlot(c, now));
+  candidates.sort((a, b) => b.time - a.time);
+
+  // Fixed Continue slots 1..3: a pinned named session owns its slot, and the
+  // remaining slots fill in order with the newest other candidates. Each slot
+  // carries its real 1-based slot number so gaps never renumber a pin.
+  const output = [];
+  let next = 0;
+  const maxSlot = Math.min(CONTINUE_SLOTS.length, Math.max(0, limit));
+  for (let slot = 1; slot <= maxSlot; slot++) {
+    const candidate = pinnedBySlot.has(slot) ? pinnedBySlot.get(slot) : next < candidates.length ? candidates[next++] : null;
+    if (candidate) output.push({ ...decorateSlot(candidate, now), slot });
+  }
+  return output;
 }
 
 // --- browser glue ---------------------------------------------------------
@@ -366,6 +434,8 @@ export async function refreshContinue() {
       id: s.id,
       sessionId: s.sessionId,
       sourceKind: s.sourceKind,
+      slot: s.slot,
+      ...(s.pinnedSlot ? { pinnedSlot: s.pinnedSlot } : {}),
       title: s.title,
       meta: s.meta,
       minor: s.minor,
@@ -591,24 +661,20 @@ export async function saveNamedSession(rawName = '') {
   return record;
 }
 
-// Star/pin a named session: pinned sessions appear at the top of Continue
-// (including /save sessions) and are not pushed out by more recent items.
-export async function toggleNamedPin(id) {
+// Pin/star a named session to a fixed Continue slot 1, 2 or 3 (including
+// /save sessions); slot 0 or null unpins it. Pinning an occupied slot replaces
+// that slot's previous session, so every slot has at most one owner.
+export async function setNamedPin(id, slot = 0) {
   const list = await loadNamedSessions();
-  const target = list.find((s) => s && s.id === id);
-  if (!target) return false;
-  const now = Date.now();
-  const next = list.map((s) => {
-    if (!s || s.id !== id) return s;
-    if (s.pinned) {
-      const { pinned: _pinned, pinnedAt: _pinnedAt, ...rest } = s;
-      return rest;
-    }
-    return { ...s, pinned: true, pinnedAt: now };
-  });
-  await setStored({ namedSessions: next });
+  const res = setNamedPinSlot(list, id, slot);
+  if (!res.changed) return false;
+  await setStored({ namedSessions: res.list });
   await refreshContinue();
-  showToast(target.pinned ? `unpinned '${target.name}'` : `pinned '${target.name}' to continue`);
+  if (res.slot) {
+    showToast(`pinned '${res.name}' to slot ${res.slot}${res.replaced ? ` (replaced '${res.replaced}')` : ''}`);
+  } else {
+    showToast(`unpinned '${res.name}'`);
+  }
   return true;
 }
 
@@ -629,7 +695,9 @@ export function setSnoozedRestorer(fn) {
 }
 
 export async function restoreSlot(index) {
-  const slot = getState().continueSlots[index];
+  const list = getState().continueSlots || [];
+  const wanted = Number(index) + 1;
+  const slot = list.find((s) => s && Number(s.slot) === wanted) || list[index];
   if (!slot) return;
   if (slot.kind === 'snoozed') {
     if (snoozedRestorer) {
@@ -679,7 +747,7 @@ export async function initSessions() {
   registerCommand({
     name: 'park',
     usage: '/park [name]',
-    description: 'Move unpinned tabs into a parked session',
+    description: 'Close unpinned tabs into a session (named park shows in Continue)',
     takesArg: true,
     preview: (arg) => (String(arg ?? '').trim() ? `park as '${String(arg).trim()}'` : '/park [name]'),
     run: (arg) => parkTabs(arg)
@@ -687,14 +755,14 @@ export async function initSessions() {
   registerKey({
     id: 'cmd-park',
     display: '/park',
-    label: 'Park unpinned tabs into a session',
+    label: 'Close unpinned tabs into a session (Continue)',
     group: 'Slash commands',
     mode: 'command'
   });
   registerCommand({
     name: 'save',
     usage: '/save <name>',
-    description: 'Save the window as a named session',
+    description: 'Keep tabs open and store them as a named session',
     takesArg: true,
     preview: (arg) => (String(arg ?? '').trim() ? `save as '${String(arg).trim()}'` : '/save <name>'),
     run: (arg) => saveNamedSession(arg)
@@ -702,7 +770,7 @@ export async function initSessions() {
   registerKey({
     id: 'cmd-save',
     display: '/save',
-    label: 'Save the window as a named session',
+    label: 'Store tabs as a named session without closing them',
     group: 'Slash commands',
     mode: 'command'
   });

@@ -119,6 +119,34 @@ export const THEMES = {
       selected: '#ebdbb2',
       off: '#a29680',
     }
+  },
+  'tokyo-night': {
+    name: 'Tokyo Night',
+    mode: 'dark',
+    tokens: {
+      bg: '#1a1b26',
+      panel: '#24283b',
+      line: '#414868',
+      text: '#c0caf5',
+      dim: '#9aa5ce',
+      accent: '#7aa2f7',
+      selected: '#2f3549',
+      off: '#565f89',
+    }
+  },
+  'solarized-light': {
+    name: 'Solarized Light',
+    mode: 'light',
+    tokens: {
+      bg: '#fdf6e3',
+      panel: '#eee8d5',
+      line: '#d3cbb7',
+      text: '#073642',
+      dim: '#4f646a',
+      accent: '#b5410e',
+      selected: '#e7e0cc',
+      off: '#93a1a1',
+    }
   }
 };
 

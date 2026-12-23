@@ -26,6 +26,7 @@ export const SYNC_SETTINGS_KEYS = [
   'readLaterReviewDays',
   'keepAfterOpening',
   'showHints',
+  'uiScale',
   'bangsEnabled'
 ];
 

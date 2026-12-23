@@ -36,9 +36,12 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
   // first paint never waits on storage.local or flash-falls back to auto.
   if (validResolved(cache.themeResolved)) applyTokens(cache.themeResolved);
   else applyTheme(cachedTheme, cache.customTheme);
+  const cachedScale = cache.uiScale === 'compact' || cache.uiScale === 'wide' ? cache.uiScale : 'normal';
+  document.documentElement.dataset.uiScale = cachedScale;
   seed.config = {
     theme: cachedTheme,
     showHints: cache.showHints === 'always' || cache.showHints === 'never' ? cache.showHints : 'auto',
+    uiScale: cachedScale,
     customTheme:
       cache.customTheme && typeof cache.customTheme === 'object'
         ? cache.customTheme
@@ -64,15 +67,26 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
     };
   }
   if (Array.isArray(cache.continueSlots)) {
-    seed.continueSlots = cache.continueSlots.filter(
-      (s) =>
-        s &&
-        (s.kind === 'closed' || s.kind === 'swept' || s.kind === 'snoozed' || s.kind === 'named') &&
-        typeof s.title === 'string' &&
-        typeof s.meta === 'string' &&
-        typeof s.minor === 'string' &&
-        typeof s.action === 'string'
-    );
+    seed.continueSlots = cache.continueSlots
+      .filter(
+        (s) =>
+          s &&
+          (s.kind === 'closed' || s.kind === 'swept' || s.kind === 'snoozed' || s.kind === 'named') &&
+          typeof s.title === 'string' &&
+          typeof s.meta === 'string' &&
+          typeof s.minor === 'string' &&
+          typeof s.action === 'string'
+      )
+      .map((s, i) => {
+        const slot = Number.isInteger(s.slot) && s.slot >= 1 && s.slot <= 3 ? s.slot : i + 1;
+        return {
+          ...s,
+          slot,
+          ...(Number.isInteger(s.pinnedSlot) && s.pinnedSlot >= 1 && s.pinnedSlot <= 3
+            ? { pinnedSlot: s.pinnedSlot }
+            : {})
+        };
+      });
   }
 }
 
