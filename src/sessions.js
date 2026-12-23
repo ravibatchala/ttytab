@@ -59,6 +59,9 @@ export function normalizeNamedSession(raw) {
     createdAt: Number.isFinite(raw.createdAt) && raw.createdAt > 0 ? raw.createdAt : now,
     savedAt: Number.isFinite(raw.savedAt) && raw.savedAt > 0 ? raw.savedAt : now,
     lastTouchedAt: Number.isFinite(raw.lastTouchedAt) && raw.lastTouchedAt > 0 ? raw.lastTouchedAt : now,
+    ...(raw.pinned
+      ? { pinned: true, pinnedAt: Number.isFinite(raw.pinnedAt) && raw.pinnedAt > 0 ? raw.pinnedAt : now }
+      : {}),
     tabs
   };
 }
@@ -283,9 +286,9 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     });
   }
   // /park <name> named sessions appear in Continue by recency; /save
-  // sessions stay only in palette search and the drawer.
+  // sessions stay in palette search and the drawer unless starred/pinned.
   for (const s of Array.isArray(options.namedSessions) ? options.namedSessions : []) {
-    if (!s || s.origin !== 'park' || !Array.isArray(s.tabs)) continue;
+    if (!s || (s.origin !== 'park' && !s.pinned) || !Array.isArray(s.tabs)) continue;
     const tabs = withoutOwnPages(s.tabs, extensionUrl);
     if (!tabs.length) continue;
     candidates.push({
@@ -293,7 +296,9 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
       id: s.id,
       tabs,
       time: Number.isFinite(s.createdAt) ? s.createdAt : 0,
-      title: s.name || 'named session'
+      title: s.name || 'named session',
+      pinned: Boolean(s.pinned),
+      pinTime: Number.isFinite(s.pinnedAt) ? s.pinnedAt : 0
     });
   }
   // Saved pages wake up the same way once their snooze time has passed.
@@ -311,7 +316,13 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     });
   }
 
-  candidates.sort((a, b) => b.time - a.time);
+  candidates.sort((a, b) => {
+    const ap = a.kind === 'named' && a.pinned ? 1 : 0;
+    const bp = b.kind === 'named' && b.pinned ? 1 : 0;
+    if (ap !== bp) return bp - ap;
+    if (ap) return (a.pinTime || 0) - (b.pinTime || 0);
+    return b.time - a.time;
+  });
   return candidates.slice(0, Math.max(0, limit)).map((c) => decorateSlot(c, now));
 }
 
@@ -578,6 +589,27 @@ export async function saveNamedSession(rawName = '') {
   await refreshContinue();
   showToast(`saved ${record.tabs.length} ${record.tabs.length === 1 ? 'tab' : 'tabs'} as '${name}'`);
   return record;
+}
+
+// Star/pin a named session: pinned sessions appear at the top of Continue
+// (including /save sessions) and are not pushed out by more recent items.
+export async function toggleNamedPin(id) {
+  const list = await loadNamedSessions();
+  const target = list.find((s) => s && s.id === id);
+  if (!target) return false;
+  const now = Date.now();
+  const next = list.map((s) => {
+    if (!s || s.id !== id) return s;
+    if (s.pinned) {
+      const { pinned: _pinned, pinnedAt: _pinnedAt, ...rest } = s;
+      return rest;
+    }
+    return { ...s, pinned: true, pinnedAt: now };
+  });
+  await setStored({ namedSessions: next });
+  await refreshContinue();
+  showToast(target.pinned ? `unpinned '${target.name}'` : `pinned '${target.name}' to continue`);
+  return true;
 }
 
 export async function removeNamedSession(id) {

@@ -2,7 +2,7 @@ import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
-import { restoreSlot, relativeTime, removeNamedSession } from './sessions.js';
+import { restoreSlot, relativeTime, removeNamedSession, restoreNamedSession, toggleNamedPin } from './sessions.js';
 import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
@@ -194,7 +194,10 @@ function renderContinue(state) {
   if (!slots.length) {
     frag.append(make('p', 'empty-line', 'no closed sessions yet'));
     frag.append(make('p', 'empty-line', 'close a window and it will show up here'));
-    if (state.firstRunHint) frag.append(make('p', 'empty-line', 'press ? for keys'));
+    if (state.firstRunHint) {
+      frag.append(make('p', 'empty-line', 'press Esc, then ? for keys'));
+      frag.append(make('p', 'empty-line', 'or type tt in the address bar'));
+    }
     body.replaceChildren(frag);
     return;
   }
@@ -585,7 +588,7 @@ function renderDrawer(state) {
     mode,
     (state.swept || []).map((s) => [s.id, s.title || '', s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
     (state.savedPages || []).map((p) => [p.id, p.url, p.title, p.savedAt, p.lastTouchedAt, p.snoozedUntil]),
-    named.map((n) => [n.id, n.name, n.origin, n.createdAt, n.tabs.length]),
+    named.map((n) => [n.id, n.name, n.origin, n.createdAt, n.tabs.length, n.pinned ? 1 : 0, n.pinnedAt || 0]),
     archive.map((a) => [a.id, a.kind, a.archivedAt, a.url || '', a.tabs ? a.tabs.length : 0]),
     [...expandedSwept],
     reviewDaysFor(state.config),
@@ -689,13 +692,26 @@ function renderDrawer(state) {
       const row = make('div', 'drawer-item');
       row.dataset.itemKind = 'namedSession';
       row.dataset.itemId = session.id;
-      const name = make('span', 'drawer-open drawer-static', session.name);
-      const sub = make('span', 'drawer-sub', `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)}`);
+      const name = make('button', 'drawer-open', session.name);
+      name.type = 'button';
+      name.title = `Restore ${session.name}`;
+      name.setAttribute('aria-label', `Restore named session ${session.name}`);
+      name.addEventListener('click', () => restoreNamedSession(session.id));
+      const origin = session.origin === 'park' ? 'parked' : 'saved';
+      const sub = make(
+        'span',
+        'drawer-sub',
+        `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)} \u00b7 ${origin}${session.pinned ? ' \u00b7 pinned' : ''}`
+      );
+      const pin = make('button', 'drawer-remove drawer-pin', session.pinned ? 'unpin' : 'pin');
+      pin.type = 'button';
+      pin.setAttribute('aria-label', `${session.pinned ? 'Unpin' : 'Pin'} named session ${session.name} to continue`);
+      pin.addEventListener('click', () => toggleNamedPin(session.id));
       const remove = make('button', 'drawer-remove', 'remove');
       remove.type = 'button';
       remove.setAttribute('aria-label', `Remove named session ${session.name}`);
       remove.addEventListener('click', () => removeNamedSession(session.id));
-      row.append(name, sub, remove);
+      row.append(name, sub, pin, remove);
       group.append(row);
     }
     frag.append(group);
