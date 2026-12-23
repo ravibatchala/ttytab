@@ -8,10 +8,11 @@ Keyboard-first new tab: park or save tabs, copy links as Markdown, sweep with un
 
 ttytab is a keyboard-first new tab page for Firefox. It keeps the controls you need in one calm place: a command bar for tabs, bookmarks, history and named sessions, Continue slots for closed windows and parked tabs, single-key quick links, and a read-later drawer that never deletes anything without a click. Everything runs locally. There are no accounts, no analytics, no remote code, no host permissions and no network requests by default.
 
-opening a new tab puts focus in Firefox’s address bar as usual, so typing works exactly as in stock Firefox; press Esc to switch on the single-key shortcuts.
+opening a new tab puts focus in Firefox’s address bar as usual, so typing works exactly as in stock Firefox; press Esc to switch on the single-key shortcuts. New windows use the same ttytab page too through Firefox’s homepage override (when Homepage and new windows is set to it; Firefox shows its own control for that setting).
 
 What it does:
 
+- **New windows and new tabs.** `chrome_url_overrides.newtab` replaces new tabs, and `chrome_settings_overrides.homepage` points new windows (and the Home button / home startup page) at the same bundled page. Firefox owns and shows the homepage setting; choose Firefox Home, Blank page or Custom URLs in Settings → Home to opt out. No extra permission.
 - **Continue.** Recently closed windows and parked sessions, newest first, with `1`, `2`, `3` to restore. The extension's own pages and search-result pages clutter are filtered out.
 - **Command palette.** Press `/` to search open tabs, bookmarks, history and named sessions. Live arithmetic gives a `= value` row; a URL or domain gives an `open <url>` row. Recent tabs appear instantly on an empty prompt, preselected so `/` then Enter jumps to where you were.
 - **Bangs.** Short search prefixes: `yt cats`, `gh tabs`, `w firefox`, `mdn fetch`, `x firefox`, editable in config or raw JSON and switchable off.
@@ -44,7 +45,7 @@ Permissions, and only what they are used for:
 - `bookmarks`, `history` — palette sources and `/bm`, `/hist`.
 - `storage` — config, today line, swept/named sessions and saved pages in `storage.local`; opt-in settings sync in `storage.sync`.
 - `search` — the final `web` row uses your default search engine.
-- `tabGroups` — set names and collapsed state for `/group` titles; it is not shown in the install prompt. No other permissions are requested.
+- `tabGroups` — set names and collapsed state for `/group` titles; it is not shown in the install prompt. No other permissions are requested. The homepage override is a manifest declaration (`chrome_settings_overrides.homepage`) and does not add a permission.
 
 Removed in v3: the optional news reader, container support and all optional host, cookie and top-sites permissions. The manifest has no host permissions and no optional permissions at all.
 
