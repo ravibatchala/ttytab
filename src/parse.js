@@ -195,6 +195,24 @@ export function parseSlash(raw) {
 }
 
 
+// Tab completion for a slash command word. Returns the completed command plus a
+// trailing space, or null when there is nothing safe to complete. Arguments are
+// never touched (any whitespace in the query disables completion).
+export function slashCompletion(text, row = null) {
+  const raw = String(text ?? '').replace(/^\s+/, '');
+  if (!raw.startsWith('/') || /\s/.test(raw)) return null;
+  const typed = raw.slice(1).toLowerCase();
+  if (!typed || !row || row.tag !== 'cmd' || !row.payload || typeof row.payload !== 'object') return null;
+  let name = '';
+  if (row.kind === 'run' && typeof row.payload.name === 'string') name = row.payload.name;
+  else if (row.kind === 'fill' && typeof row.payload.text === 'string') {
+    const first = row.payload.text.trim().replace(/^\//, '').split(/\s+/)[0];
+    name = first || '';
+  }
+  if (!name || !name.toLowerCase().startsWith(typed)) return null;
+  return `/${name.toLowerCase()} `;
+}
+
 // Upgrade helper: add the new x bang only when no x prefix already exists.
 export function withXBang(bangs) {
   if (!Array.isArray(bangs)) return bangs;

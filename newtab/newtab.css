@@ -400,9 +400,13 @@ body.palette-open .hints {
 }
 
 .palette-rows {
+  max-height: min(calc(368px * var(--ui-font-scale)), 52vh);
   margin: 0;
   padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
+  scrollbar-color: var(--line) transparent;
 }
 
 .prow {
@@ -680,30 +684,33 @@ body.palette-open .links {
 .links-grid {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  column-gap: 12px;
-  row-gap: 9px;
+  column-gap: 8px;
+  row-gap: 8px;
   padding: 0 2px;
 }
 
 .ql {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
+  padding: 8px 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
   color: var(--text);
   font: inherit;
   font-size: calc(14px * var(--ui-font-scale));
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 120ms ease;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
 
 .ql:hover {
   color: var(--text);
+  border-color: var(--off);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
 }
 
 .ql:hover .ql-name {
@@ -718,6 +725,8 @@ body.palette-open .links {
 }
 
 .ql-name {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -727,23 +736,38 @@ body.palette-open .links {
   flex: none;
   width: calc(5px * var(--ui-font-scale));
   height: calc(5px * var(--ui-font-scale));
-  margin-left: 1px;
+  margin-left: auto;
   border-radius: 50%;
   background: var(--dim);
 }
 
-.state-urlbar .ql,
-.state-insert .ql,
-.state-urlbar .ql-key,
-.state-insert .ql-key,
-.state-urlbar .add-link,
-.state-insert .add-link {
-  color: var(--off);
+.state-urlbar .links-grid,
+body.state-insert:not(.palette-open) .links-grid {
+  opacity: 0.32;
+}
+
+.state-urlbar .links .section-head,
+body.state-insert:not(.palette-open) .links .section-head {
+  opacity: 0.55;
 }
 
 .state-urlbar .ql-open-dot,
-.state-insert .ql-open-dot {
+body.state-insert:not(.palette-open) .ql-open-dot {
   background: var(--off);
+}
+
+.state-urlbar .brand-dot {
+  opacity: 0.35;
+  box-shadow: none;
+}
+
+.state-urlbar .hints {
+  opacity: 0.25;
+}
+
+body.palette-open .hints {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Drawer */

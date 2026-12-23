@@ -28,6 +28,7 @@ import {
   reviewDaysFor
 } from './readlater.js';
 import { APP_NAME } from './brand.js';
+import { slashCompletion } from './parse.js';
 import { resolveTheme, TOKEN_KEYS, normalizeThemeChoice, themeCachePatch } from './themes.js';
 
 const els = {};
@@ -46,7 +47,7 @@ const PILL_TITLES = {
 };
 
 const PLACEHOLDERS = {
-  urlbar: 'press esc for shortcuts',
+  urlbar: 'address bar focused \u00b7 press Esc for shortcuts',
   normal: 'press / to search, or hit a key to jump',
   insert: 'search tabs, bookmarks and history, or type /'
 };
@@ -173,6 +174,8 @@ function cacheElements() {
   els.toast = document.getElementById('toast');
   els.continueBody = document.getElementById('continue-body');
   els.continueHelper = document.getElementById('continue-helper');
+  els.continueSection = document.querySelector('.continue');
+  els.linksSection = document.querySelector('.links');
   els.footLeft = document.getElementById('foot-left');
   els.footMid = document.getElementById('foot-mid');
   els.footRight = document.getElementById('foot-right');
@@ -337,6 +340,13 @@ function renderPalette(state) {
     frag.append(li);
   });
   els.rows.replaceChildren(frag);
+  const selectedRow = els.rows.children[state.selected];
+  if (selectedRow) {
+    const listRect = els.rows.getBoundingClientRect();
+    const rowRect = selectedRow.getBoundingClientRect();
+    if (rowRect.top < listRect.top) els.rows.scrollTop -= listRect.top - rowRect.top;
+    else if (rowRect.bottom > listRect.bottom) els.rows.scrollTop += rowRect.bottom - listRect.bottom;
+  }
 
   if (els.paletteFoot) {
     const foot = document.createDocumentFragment();
@@ -348,6 +358,7 @@ function renderPalette(state) {
     addHint('\u2191\u2193', 'move');
     addHint('\u23ce', 'open');
     addHint('shift \u23ce', 'new tab');
+    if (slashCompletion(state.query, state.rows[state.selected])) addHint('tab', 'complete');
     addHint('esc', 'normal');
     const count = state.rows.length;
     foot.append(make('span', 'count', `${count} ${count === 1 ? 'result' : 'results'}`));
@@ -927,6 +938,10 @@ function render(state) {
     paintClock();
   }
   document.body.className = `state-${state.focus}${state.paletteOpen ? ' palette-open' : ''}`;
+  const behindPalette = Boolean(state.paletteOpen);
+  for (const el of [els.hints, els.continueSection, els.linksSection]) {
+    if (el) el.inert = behindPalette;
+  }
   if (els.pill) {
     els.pill.textContent = PILLS[state.focus] || PILLS.normal;
     els.pill.title = PILL_TITLES[state.focus] || '';

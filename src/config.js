@@ -52,7 +52,7 @@ export function defaultConfig() {
     sweptRetentionDays: 30,
     recentTabCount: 5,
     readLaterReviewDays: 14,
-    keepAfterOpening: false,
+    keepAfterOpening: true,
     links: DEFAULT_LINKS.map((l) => ({ ...l })),
     bangs: DEFAULT_BANGS.map((b) => ({ ...b })),
     bangsEnabled: true,
@@ -899,7 +899,7 @@ function buildTabsSection(cfg) {
     row('swept retention (days)', retention),
     row('recent tabs on empty prompt', recent, '3 to 8; newest first, current window ahead of the rest'),
     row('read later review (days)', review, 'due after this many days; archived after twice as many; 0 turns review off (3 to 90)'),
-    row('opening a read-later item', keepOnOpen, 'keepAfterOpening: reset the timer and stay in read later instead of removing it')
+    row('after opening a saved item', keepOnOpen, 'keepAfterOpening: true keeps it and resets its timer; false removes it on open (no undo)')
   ]);
 }
 

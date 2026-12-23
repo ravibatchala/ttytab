@@ -4,6 +4,7 @@
 import { getState, setState } from './state.js';
 import { FOCUS, enterInsert, promptInput } from './focus.js';
 import { dismissHint } from './storage.js';
+import { slashCompletion } from './parse.js';
 
 export const RESERVED_KEYS = ['s', 'l', 't', 'u', ',', '?', '/', '1', '2', '3'];
 
@@ -53,6 +54,7 @@ const paletteHints = [
   { display: 'shift \u23ce', label: 'Open in a new tab' },
   { display: 'alt \u23ce', label: 'Toggle mute on the selected open tab' },
   { display: 'ctrl j / ctrl k', label: 'Move selection' },
+  { display: 'tab', label: 'Complete a slash command' },
   { display: 'esc', label: 'Clear, then back to normal' }
 ];
 
@@ -71,7 +73,8 @@ const paletteHooks = {
   move() {},
   open() {},
   clear() {},
-  toggleMute() {}
+  toggleMute() {},
+  complete() {}
 };
 
 export function setPaletteHooks(hooks) {
@@ -124,6 +127,17 @@ function onPromptKey(event, input) {
     if (getState().paletteOpen) {
       event.preventDefault();
       paletteHooks.move(key === 'ArrowDown' ? 1 : -1);
+    }
+    return;
+  }
+  if (key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const st = getState();
+    if (st.paletteOpen) {
+      const completion = slashCompletion(st.query, st.rows[st.selected]);
+      if (completion) {
+        event.preventDefault();
+        paletteHooks.complete(completion);
+      }
     }
     return;
   }

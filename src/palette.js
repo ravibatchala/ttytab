@@ -9,6 +9,7 @@ import {
   matchBang,
   bangRow,
   parseSlash,
+  slashCompletion,
   urlFromQuery,
   domainOf,
   isSearchResultUrl,
@@ -39,6 +40,7 @@ export {
   bangRow,
   isSearchResultUrl,
   parseSlash,
+  slashCompletion,
   urlFromQuery,
   domainOf
 };
@@ -874,7 +876,13 @@ async function toggleSelectedMute() {
 }
 
 export async function initPalette() {
-  setPaletteHooks({ move: moveSelection, open: openSelected, clear: clearQuery, toggleMute: toggleSelectedMute });
+  setPaletteHooks({
+    move: moveSelection,
+    open: openSelected,
+    clear: clearQuery,
+    toggleMute: toggleSelectedMute,
+    complete: (text) => fillPrompt(text)
+  });
   registerKey({
     id: 'cmd-tabs',
     display: '/tabs',

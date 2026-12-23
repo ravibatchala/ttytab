@@ -285,10 +285,10 @@ export async function saveFromInput(arg) {
   return addSavedPage(clean, title);
 }
 
-// Opening a read-later item removes it with an undo toast by default. With
-// keepAfterOpening on, the item stays and its timer resets instead. Either way
-// the opened record counts as touched, including the copy restored by undo.
-// The page opens in a new tab so the new-tab page (and its undo toast) stays.
+// With keepAfterOpening on (the default), opening a saved item keeps it and
+// resets its review timer. With keepAfterOpening off, opening removes it with
+// no undo (the new-tab page would be backgrounded immediately, so a toast
+// there would be unreachable). The opened page opens in a new active tab.
 async function openItemTab(url) {
   if (!url) return;
   try {
@@ -305,22 +305,8 @@ async function openRevealedItem(kind, id, targetUrl) {
   const now = Date.now();
   const keep = st.config?.keepAfterOpening === true;
   if (!keep) {
-    const prevPages = st.savedPages || [];
-    const prevSwept = st.swept || [];
-    const res = dropReadLaterItem(prevPages, prevSwept, kind, id);
-    if (res.changed) {
-      const restored = keepReadLaterItem(prevPages, prevSwept, kind, id, now);
-      await persistLists(res.savedPages, res.swept);
-      armUndo({
-        label: 'opened \u00b7 removed from read later',
-        undoFn: async () => {
-          await setStored({ savedPages: restored.savedPages, swept: restored.swept });
-          setState({ savedPages: restored.savedPages, swept: restored.swept });
-          await refreshContinue();
-          restoreFocus(kind, id);
-        }
-      });
-    }
+    const res = dropReadLaterItem(st.savedPages || [], st.swept || [], kind, id);
+    if (res.changed) await persistLists(res.savedPages, res.swept);
   } else {
     const res = keepReadLaterItem(st.savedPages || [], st.swept || [], kind, id, now);
     if (res.changed) await persistLists(res.savedPages, res.swept);
