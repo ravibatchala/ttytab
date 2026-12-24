@@ -27,7 +27,14 @@ export const WHEN_OPEN_LABELS = {
 export function normalizeLinkUrl(input) {
   let raw = String(input ?? '').trim();
   if (!raw) return null;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) raw = `https://${raw}`;
+  // A bare host:port (for example example.com:8080 or localhost:3000) looks
+  // like a URL scheme to a naive regex; add a scheme unless a real scheme was
+  // supplied. localhost/loopback defaults to http, other hosts to https.
+  const hostPort = /^(?:localhost|\[[0-9a-f:]+\]|(?:[a-z0-9-]+\.)*[a-z0-9-]+|\d{1,3}(?:\.\d{1,3}){3}):\d+(?:[/?#]|$)/i.test(raw);
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw) || hostPort) {
+    const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(raw);
+    raw = `${local ? 'http' : 'https'}://${raw}`;
+  }
   let u;
   try {
     u = new URL(raw);
@@ -39,7 +46,7 @@ export function normalizeLinkUrl(input) {
     if (u.hostname !== 'localhost') return null;
   }
   const path = u.pathname.replace(/\/+$/, '');
-  return `${u.origin}${path}`;
+  return `${u.origin}${path}${u.search}`;
 }
 
 export function suggestHotkey(name, links = [], editingId = null) {

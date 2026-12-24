@@ -274,6 +274,26 @@ export function snoozeReadLaterItem(savedPages, swept, kind, id, until, now = Da
   }));
 }
 
+// Re-insert items removed by a drop without overwriting unrelated additions
+// made while the undo toast was visible. `dropped` entries are
+// { kind, index, item }. Existing ids are left alone; order is restored by
+// inserting at the original index (clamped to the current length).
+export function restoreDroppedItems(savedPages, swept, dropped = []) {
+  const pages = Array.isArray(savedPages) ? [...savedPages] : [];
+  const list = Array.isArray(swept) ? [...swept] : [];
+  const entries = (Array.isArray(dropped) ? dropped : [])
+    .filter((entry) => entry && entry.item && entry.item.id && (entry.kind === 'page' || entry.kind === 'swept'))
+    .slice()
+    .sort((a, b) => (Number.isInteger(a.index) ? a.index : 0) - (Number.isInteger(b.index) ? b.index : 0));
+  for (const entry of entries) {
+    const target = entry.kind === 'page' ? pages : list;
+    if (target.some((item) => item && item.id === entry.item.id)) continue;
+    const at = Number.isInteger(entry.index) ? Math.max(0, Math.min(entry.index, target.length)) : 0;
+    target.splice(at, 0, entry.item);
+  }
+  return { savedPages: pages, swept: list };
+}
+
 export function dropReadLaterItem(savedPages, swept, kind, id) {
   const pages = Array.isArray(savedPages) ? savedPages : [];
   const list = Array.isArray(swept) ? swept : [];

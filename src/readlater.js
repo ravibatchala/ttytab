@@ -20,6 +20,7 @@ import {
   touchReadLaterItem,
   snoozeReadLaterItem,
   dropReadLaterItem,
+  restoreDroppedItems,
   snoozePresets
 } from './readlater-core.js';
 
@@ -180,14 +181,19 @@ export async function dropReadLater(kind, id) {
   const st = getState();
   const prevPages = st.savedPages || [];
   const prevSwept = st.swept || [];
+  const source = kind === 'page' ? prevPages : prevSwept;
+  const index = source.findIndex((item) => item && item.id === id);
+  const item = index >= 0 ? source[index] : null;
   const res = dropReadLaterItem(prevPages, prevSwept, kind, id);
   if (!res.changed) return false;
   await persistLists(res.savedPages, res.swept);
   armUndo({
     label: 'dropped from read later',
     undoFn: async () => {
-      await setStored({ savedPages: prevPages, swept: prevSwept });
-      setState({ savedPages: prevPages, swept: prevSwept });
+      const cur = getState();
+      const restored = restoreDroppedItems(cur.savedPages || [], cur.swept || [], [{ kind, index, item }]);
+      await setStored({ savedPages: restored.savedPages, swept: restored.swept });
+      setState({ savedPages: restored.savedPages, swept: restored.swept });
       await refreshContinue();
       restoreFocus(kind, id);
     }
@@ -208,11 +214,14 @@ export async function dropDueItems() {
     showToast('nothing due');
     return 0;
   }
-  const prevPages = st.savedPages || [];
-  const prevSwept = st.swept || [];
-  let savedPages = prevPages;
-  let swept = prevSwept;
+  let savedPages = st.savedPages || [];
+  let swept = st.swept || [];
+  const dropped = [];
   for (const rec of due) {
+    const source = rec.kind === 'page' ? savedPages : swept;
+    const index = source.findIndex((item) => item && item.id === rec.id);
+    const item = index >= 0 ? source[index] : null;
+    if (item) dropped.push({ kind: rec.kind, index, item });
     const res = dropReadLaterItem(savedPages, swept, rec.kind, rec.id);
     savedPages = res.savedPages;
     swept = res.swept;
@@ -221,8 +230,10 @@ export async function dropDueItems() {
   armUndo({
     label: `dropped ${due.length} ${due.length === 1 ? 'item' : 'items'}`,
     undoFn: async () => {
-      await setStored({ savedPages: prevPages, swept: prevSwept });
-      setState({ savedPages: prevPages, swept: prevSwept });
+      const cur = getState();
+      const restored = restoreDroppedItems(cur.savedPages || [], cur.swept || [], dropped);
+      await setStored({ savedPages: restored.savedPages, swept: restored.swept });
+      setState({ savedPages: restored.savedPages, swept: restored.swept });
       await refreshContinue();
       restoreFocus();
     }

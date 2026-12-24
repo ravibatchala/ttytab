@@ -598,7 +598,10 @@ async function closeSelf() {
 export async function openUrl(url, newTab = false) {
   if (newTab) {
     try {
-      await browser.tabs.create({ url, active: true });
+      const context = await currentTabContext();
+      const props = { url, active: true };
+      if (context.windowId != null) props.windowId = context.windowId;
+      await browser.tabs.create(props);
       await closeSelf();
     } catch {
       // ignore
@@ -616,6 +619,8 @@ export async function openUrl(url, newTab = false) {
 
 export async function openTabResult(payload) {
   try {
+    const target = await browser.tabs.get(payload.id);
+    if (Boolean(target && target.incognito) !== Boolean(currentIncognito)) return;
     await browser.tabs.update(payload.id, { active: true });
     if (payload.windowId != null) await browser.windows.update(payload.windowId, { focused: true });
     await closeSelf();
@@ -624,7 +629,23 @@ export async function openTabResult(payload) {
   }
 }
 
-export async function searchWeb(query) {
+export async function searchWeb(query, newTab = false) {
+  if (newTab) {
+    try {
+      const context = await currentTabContext();
+      // Start on about:blank: creating a default tab would load the extension
+      // newtab override and race the search navigation.
+      const props = { url: 'about:blank', active: false };
+      if (context.windowId != null) props.windowId = context.windowId;
+      const tab = await browser.tabs.create(props);
+      await browser.search.search({ query, tabId: tab.id });
+      await browser.tabs.update(tab.id, { active: true });
+      await closeSelf();
+    } catch {
+      // ignore
+    }
+    return;
+  }
   const tabId = await targetTabId();
   try {
     await browser.search.search(tabId == null ? { query } : { query, tabId });
@@ -819,7 +840,7 @@ export async function openRow(row, { newTab = false } = {}) {
       await openUrl(row.payload.url, newTab);
       break;
     case 'web':
-      await searchWeb(row.payload.query);
+      await searchWeb(row.payload.query, newTab);
       break;
     case 'calc':
       await copyResult(row.payload.value);

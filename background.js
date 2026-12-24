@@ -314,13 +314,22 @@ async function searchWithDisposition(query, disposition) {
   if (!q) return;
   const current = await activeTab();
   if (disposition === 'newForegroundTab' || disposition === 'newBackgroundTab') {
-    const props = { active: disposition === 'newForegroundTab' };
+    const foreground = disposition === 'newForegroundTab';
+    const props = { url: 'about:blank', active: false };
     if (current && current.windowId != null) props.windowId = current.windowId;
     const tab = await browser.tabs.create(props);
     try {
       await browser.search.search({ query: q, tabId: tab.id });
+      if (foreground) await browser.tabs.update(tab.id, { active: true });
     } catch {
       // The browser's search service is best effort here.
+      if (foreground) {
+        try {
+          await browser.tabs.update(tab.id, { active: true });
+        } catch {
+          // Tab vanished.
+        }
+      }
     }
     return;
   }
