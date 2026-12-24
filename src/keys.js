@@ -17,7 +17,7 @@ export function isAssignableHotkey(key) {
   return /^[a-z0-9]$/.test(k) && !isReservedKey(k);
 }
 
-const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Focus', 'Saved', 'View', 'Quick links'];
+const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Today', 'Saved', 'View', 'Quick links'];
 
 const registry = [
   {
@@ -390,7 +390,7 @@ function renderKeysOverlay() {
     rows.push(overlayRow('\u25cf', 'a matching tab is already open', 'enter jumps to it'));
     rows.push(overlayRow('shift', 'open a fresh page instead of jumping', 'quick links'));
     rows.push(overlayRow('alt', 'open a quick link in a background tab', 'quick links or alt-click'));
-    rows.push(overlayRow('space', 'page actions never open a link', 'c clean up · p park · s saved · t focus'));
+    rows.push(overlayRow('space', 'page actions never open a link', 'c clean up · p park · s saved · t today'));
     groups.set('Quick links', rows);
   }
 

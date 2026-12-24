@@ -227,7 +227,7 @@ body {
   width: 100%;
   max-width: var(--center-max);
   margin: 0 auto;
-  padding: 24px 0 88px;
+  padding: 24px 0 36px;
 }
 
 /* Prompt */
@@ -919,6 +919,134 @@ body.palette-open .hints {
   pointer-events: none;
 }
 
+/* Today note */
+
+.today-note {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: var(--layout-max);
+  min-height: calc(30px * var(--ui-font-scale));
+  margin: 0 auto 22px;
+  transition: opacity 140ms ease;
+}
+
+.today-note-btn {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: calc(14px * var(--ui-font-scale));
+  max-width: min(100%, calc(560px * var(--ui-font-scale)));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.today-note-btn.is-empty {
+  align-items: center;
+  gap: calc(8px * var(--ui-font-scale));
+}
+
+.today-value {
+  min-width: 0;
+  color: var(--text);
+  font-size: calc(21px * var(--ui-font-scale));
+  font-weight: 500;
+  line-height: 1.38;
+  letter-spacing: 0.05px;
+  text-align: right;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.today-placeholder {
+  color: var(--dim);
+  font-size: calc(14px * var(--ui-font-scale));
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+}
+
+.today-note-btn:hover .today-placeholder {
+  color: var(--text);
+}
+
+.today-note-btn:hover .today-key {
+  border-color: var(--off);
+}
+
+.today-note .today-key {
+  flex: none;
+  width: calc(24px * var(--ui-font-scale));
+  height: calc(24px * var(--ui-font-scale));
+  min-width: calc(24px * var(--ui-font-scale));
+  padding: 0;
+  border-color: color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 5px;
+  font-size: calc(12px * var(--ui-font-scale));
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.today-editor {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(14px * var(--ui-font-scale));
+  width: min(100%, calc(560px * var(--ui-font-scale)));
+}
+
+.today-input {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: calc(29px * var(--ui-font-scale));
+  margin: 0;
+  padding: 0 0 2px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 2px solid var(--accent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(21px * var(--ui-font-scale));
+  font-weight: 500;
+  line-height: 1.38;
+  letter-spacing: 0.05px;
+  text-align: right;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+
+.today-input::placeholder {
+  color: var(--dim);
+}
+
+.today-input:focus {
+  outline: none;
+}
+
+.today-editor .today-key {
+  margin-bottom: 2px;
+}
+
+.state-urlbar .today-note,
+body.state-insert:not(.palette-open) .today-note {
+  opacity: 0.55;
+}
+
+body.palette-open .today-note {
+  opacity: 0.25;
+  pointer-events: none;
+}
+
 /* Drawer */
 
 .bottom-dock {
@@ -1324,33 +1452,6 @@ body.palette-open .hints {
   font-size: calc(11.5px * var(--ui-font-scale));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.keybtn .today-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 32ch;
-  overflow: hidden;
-  color: var(--text);
-  font-size: calc(12px * var(--ui-font-scale));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.today-input {
-  width: 32ch;
-  max-width: 60vw;
-  padding: 0 0 1px;
-  border: 0;
-  border-bottom: 1px solid var(--accent);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: calc(13px * var(--ui-font-scale));
-}
-
-.today-input:focus {
-  outline: none;
 }
 
 /* Space leader menu */
@@ -1975,7 +2076,7 @@ body.palette-open .hints {
   }
 
   .center {
-    padding: 28px 0 64px;
+    padding: 28px 0 24px;
   }
 
   .prompt {
@@ -2018,16 +2119,17 @@ body.palette-open .hints {
   }
 
   .foot-actions-col {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
+    display: contents;
   }
 
   .foot-actions .keybtn {
     width: 100%;
     min-width: 0;
     justify-content: space-between;
+  }
+
+  .foot-actions .keys-btn {
+    grid-column: 2;
   }
 
   .foot-actions .foot-label {
@@ -2039,9 +2141,16 @@ body.palette-open .hints {
     text-overflow: ellipsis;
   }
 
-  .foot-actions .today-input {
-    width: 100%;
+  .today-note {
+    margin-bottom: 16px;
+  }
+
+  .today-note-btn {
     max-width: 100%;
+  }
+
+  .today-editor {
+    width: 100%;
   }
 
   .toast {

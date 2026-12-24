@@ -200,6 +200,7 @@ function cacheElements() {
   els.continueNote = document.getElementById('continue-note');
   els.continueSection = document.querySelector('.continue');
   els.linksSection = document.querySelector('.links');
+  els.todayNote = document.getElementById('today-note');
   els.footStatus = document.getElementById('foot-status');
   els.footPageActions = document.getElementById('foot-page-actions');
   els.footSystemActions = document.getElementById('foot-system-actions');
@@ -459,7 +460,9 @@ function renderLinks(state) {
   els.links.replaceChildren(frag);
 }
 
-// --- today line -----------------------------------------------------------
+// --- today note -----------------------------------------------------------
+
+let lastTodaySig = '';
 
 export function startTodayEdit() {
   if (getState().todayEditing) return;
@@ -477,15 +480,23 @@ function cancelTodayEdit() {
   setState({ todayEditing: false });
 }
 
+function resizeTodayInput(input) {
+  input.style.height = 'auto';
+  input.style.height = `${input.scrollHeight + 2}px`;
+}
+
 function buildTodayInput(state) {
-  const input = document.createElement('input');
+  const input = document.createElement('textarea');
   input.className = 'today-input';
-  input.type = 'text';
+  input.rows = 1;
   input.maxLength = 80;
   input.value = state.today || '';
-  input.setAttribute('aria-label', 'Today focus line');
+  input.placeholder = 'today';
+  input.setAttribute('aria-label', 'Edit today');
   let done = false;
+  input.addEventListener('input', () => resizeTodayInput(input));
   input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       done = true;
@@ -512,28 +523,64 @@ export async function initToday() {
     id: 'today',
     key: 't',
     display: 'space t',
-    label: "Edit today's focus",
-    group: 'Focus',
+    label: 'Edit today',
+    group: 'Today',
     mode: 'leader',
     run: () => startTodayEdit()
   });
   const stored = await getStored('today');
   if (typeof stored.today === 'string' && stored.today !== getState().today) {
-    setState({ today: stored.today.slice(0, 80) });
-    writeCache({ today: stored.today.slice(0, 80) });
+    const today = stored.today.slice(0, 80);
+    setState({ today });
+    writeCache({ today });
   }
+}
+
+function renderToday(state) {
+  const host = els.todayNote;
+  if (!host) return;
+  const sig = JSON.stringify([state.today || '', Boolean(state.todayEditing)]);
+  if (sig === lastTodaySig) return;
+  lastTodaySig = sig;
+
+  if (state.todayEditing) {
+    const editor = make('div', 'today-editor');
+    const input = buildTodayInput(state);
+    const k = keycap('t');
+    k.classList.add('today-key');
+    k.setAttribute('aria-hidden', 'true');
+    editor.append(input, k);
+    host.replaceChildren(editor);
+    resizeTodayInput(input);
+    input.focus();
+    input.select();
+    return;
+  }
+
+  const value = String(state.today || '');
+  const btn = make('button', `today-note-btn${value ? '' : ' is-empty'}`);
+  btn.type = 'button';
+  btn.title = value ? `Edit today: ${value}` : 'Set today';
+  btn.setAttribute('aria-label', value ? `Edit today: ${value}` : 'Set today, press Space then T');
+  if (value) btn.append(make('span', 'today-value', value));
+  else btn.append(make('span', 'today-placeholder', 'today'));
+  const k = keycap('t');
+  k.classList.add('today-key');
+  k.setAttribute('aria-hidden', 'true');
+  btn.append(k);
+  btn.addEventListener('click', () => startTodayEdit());
+  host.replaceChildren(btn);
 }
 
 let lastFootSig = '';
 
-function footButton({ label, key, ariaLabel, title, className = '', due = '', value = '', onClick }) {
+function footButton({ label, key, ariaLabel, title, className = '', due = '', onClick }) {
   const btn = make('button', `keybtn${className ? ` ${className}` : ''}`);
   btn.type = 'button';
   btn.setAttribute('aria-label', ariaLabel);
   btn.title = title || ariaLabel;
   const text = make('span', 'foot-label');
   text.append(make('span', 'keytext', label));
-  if (value) text.append(make('span', 'today-text', value));
   if (due) text.append(make('span', 'foot-due', due));
   const k = keycap(key);
   k.setAttribute('aria-hidden', 'true');
@@ -549,16 +596,7 @@ function renderFooter(state) {
   const savedCount = savedInfo.count;
   const due = savedInfo.due;
   const hasContinue = (state.continueSlots || []).length > 0;
-  const sig = JSON.stringify([
-    c.tabs,
-    c.stale,
-    c.dupes,
-    state.today,
-    state.todayEditing,
-    savedCount,
-    due,
-    hasContinue
-  ]);
+  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, savedCount, due, hasContinue]);
   if (sig === lastFootSig) return;
   lastFootSig = sig;
 
@@ -604,28 +642,7 @@ function renderFooter(state) {
       onClick: () => sweepStale()
     })
   );
-  let focusNode;
-  if (state.todayEditing) {
-    focusNode = buildTodayInput(state);
-  } else {
-    focusNode = footButton({
-      label: 'focus',
-      key: 't',
-      ariaLabel: state.today
-        ? `Edit today's focus: ${state.today}, press Space then T`
-        : "Edit today's focus, press Space then T",
-      title: state.today ? `today: ${state.today}` : "Edit today's focus",
-      value: state.today || '',
-      className: 'today-btn',
-      onClick: () => startTodayEdit()
-    });
-  }
-  pageActions.append(focusNode);
   els.footPageActions.replaceChildren(pageActions);
-  if (state.todayEditing) {
-    focusNode.focus();
-    focusNode.select();
-  }
 
   // Saved, config and keys. Config/comma and keys/? are single keys, not
   // Space chords, so their labels name those keys directly.
@@ -1428,7 +1445,7 @@ function render(state) {
   }
   document.body.className = `state-${state.focus}${state.paletteOpen ? ' palette-open' : ''}${state.leaderOpen ? ' leader-open' : ''}`;
   const behindPalette = Boolean(state.paletteOpen);
-  for (const el of [els.hints, els.continueSection, els.linksSection]) {
+  for (const el of [els.hints, els.continueSection, els.linksSection, els.todayNote]) {
     if (el) el.inert = behindPalette;
   }
   if (els.pill) {
@@ -1443,6 +1460,7 @@ function render(state) {
   renderPalette(state);
   renderContinue(state);
   renderLinks(state);
+  renderToday(state);
   renderFooter(state);
   renderDrawer(state);
   renderParkTip(state);
@@ -1528,7 +1546,7 @@ const LEADER_ITEMS = [
   { key: 'c', label: 'clean up' },
   { key: 'p', label: 'park' },
   { key: 's', label: 'saved' },
-  { key: 't', label: 'focus' }
+  { key: 't', label: 'today' }
 ];
 
 function renderLeader(state) {

@@ -33,25 +33,54 @@ async function shot(name) {
   fs.mkdirSync(SHOTS, { recursive: true });
   fs.writeFileSync(path.join(SHOTS, name), Buffer.from(await driver.takeScreenshot(), 'base64'));
 }
-const focusInfo = () => content(`
-  const b = document.querySelector('#foot-actions .today-btn');
-  const input = document.querySelector('.today-input');
-  const value = b?.querySelector('.today-text');
+const todayInfo = () => content(`
+  const box = (el) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, right: Math.round(r.right * 10) / 10, bottom: Math.round(r.bottom * 10) / 10 };
+  };
+  const host = document.getElementById('today-note');
+  const btn = host?.querySelector('.today-note-btn');
+  const input = host?.querySelector('.today-input');
+  const key = host?.querySelector('.today-key');
+  const value = host?.querySelector('.today-value');
+  const placeholder = host?.querySelector('.today-placeholder');
+  const foot = document.querySelector('.footbar');
+  const grid = document.querySelector('.links-grid');
+  const vStyle = value ? getComputedStyle(value) : null;
+  const iStyle = input ? getComputedStyle(input) : null;
+  const kStyle = key ? getComputedStyle(key) : null;
+  const footerButtons = [...document.querySelectorAll('#foot-actions .keybtn')].map((b) => ({
+    label: b.querySelector('.keytext')?.textContent || '',
+    key: b.querySelector('.keycap')?.textContent || ''
+  }));
   return {
-    btn: Boolean(b),
-    label: b?.querySelector('.keytext')?.textContent || '',
-    key: b?.querySelector('.keycap')?.textContent || '',
+    host: { rect: box(host), minHeight: host ? getComputedStyle(host).minHeight : '', display: host ? getComputedStyle(host).display : '', justify: host ? getComputedStyle(host).justifyContent : '' },
+    btn: Boolean(btn),
+    empty: btn ? btn.classList.contains('is-empty') : null,
     value: value?.textContent || '',
     shown: Boolean(value && value.getBoundingClientRect().width > 0),
-    title: b?.title || '',
-    aria: b?.getAttribute('aria-label') || '',
+    placeholder: placeholder?.textContent || '',
+    placeholderShown: Boolean(placeholder && placeholder.getBoundingClientRect().width > 0),
+    key: key?.textContent || '',
+    keyTag: key?.tagName || '',
+    keyBox: box(key),
+    keyStyle: kStyle ? { display: kStyle.display, border: kStyle.borderTopWidth, radius: kStyle.borderTopLeftRadius, bg: kStyle.backgroundColor, color: kStyle.color, fontSize: kStyle.fontSize } : null,
+    title: btn?.title || '',
+    aria: btn?.getAttribute('aria-label') || '',
     input: Boolean(input),
+    inputValue: input?.value || '',
     active: document.activeElement?.className || '',
+    textarea: input && iStyle ? { fontSize: iStyle.fontSize, lineHeight: iStyle.lineHeight, textAlign: iStyle.textAlign, color: iStyle.color, width: box(input).w, height: box(input).h, scrollHeight: input.scrollHeight, clientHeight: input.clientHeight, overflowX: iStyle.overflowX, overflowY: iStyle.overflowY, borderBottom: iStyle.borderBottomColor, borderBottomWidth: iStyle.borderBottomWidth, placeholder: input.placeholder, aria: input.getAttribute('aria-label') } : null,
+    valueStyle: vStyle ? { fontSize: vStyle.fontSize, lineHeight: vStyle.lineHeight, fontWeight: vStyle.fontWeight, textAlign: vStyle.textAlign, color: vStyle.color, width: box(value).w, height: box(value).h } : null,
+    footerButtons,
+    alignRight: foot && host ? Math.round((foot.getBoundingClientRect().right - host.getBoundingClientRect().right) * 10) / 10 : null,
+    gapToFooter: foot && host ? Math.round((foot.getBoundingClientRect().top - host.getBoundingClientRect().bottom) * 10) / 10 : null,
+    gapFromLinks: grid && host ? Math.round((host.getBoundingClientRect().top - grid.getBoundingClientRect().bottom) * 10) / 10 : null,
+    overlapsLinks: grid && host ? host.getBoundingClientRect().top < grid.getBoundingClientRect().bottom - 0.5 : null,
     menuHidden: document.getElementById('leader-menu').hidden,
-    btnFits: b ? b.scrollWidth <= b.clientWidth + 1 : null,
-    valueFits: value ? value.scrollWidth <= value.clientWidth + 1 : null,
-    docScrollWidth: document.documentElement.scrollWidth,
-    innerWidth: window.innerWidth
+    menuT: document.querySelector('#leader-menu .leader-item[data-leader-key="t"]')?.textContent.replace(/\\s+/g, ' ').trim() || '',
+    doc: { scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth, scrollHeight: document.documentElement.scrollHeight, innerHeight: window.innerHeight }
   };
 `);
 const storedToday = () => contentAsync(`return (await browser.storage.local.get('today')).today || '';`);
@@ -100,54 +129,107 @@ try {
 
   // Quick-link hotkeys use the same boxed keycap treatment as footer buttons.
   log.linksNormal = await linkInfo();
-  await shot('focus-quicklinks-1600.png');
 
-  // Empty focus, then type a focus with a real Space and save with Enter.
-  log.focusInitial = await focusInfo();
-  await content(`document.querySelector('#foot-actions .today-btn').click(); return true;`);
-  await wait(200);
-  log.focusEditing = await focusInfo();
-  await driver.actions().sendKeys('ship the focus line').perform();
-  await wait(200);
-  await shot('focus-editing-1600.png');
+  // Empty Today note sits right-aligned above the footer; footer no longer has a Focus button.
+  log.todayInitial = await todayInfo();
+  await shot('today-empty-1600.png');
+  // (Space menu label is populated once opened; kept for the final snapshot.)
+
+  // Click the note, type with a real Space, save with Enter.
+  await content(`document.querySelector('.today-note-btn').click(); return true;`);
+  await wait(250);
+  log.todayEditing = await todayInfo();
+  await driver.actions().sendKeys('ship today goal').perform();
+  await wait(250);
+  log.todayTyping = await todayInfo();
+  await shot('today-editing-1600.png');
   await driver.actions().sendKeys(Key.ENTER).perform();
   await wait(500);
-  log.focusAfterEnter = await focusInfo();
-  log.focusStoredEnter = await storedToday();
+  log.todayAfterEnter = await todayInfo();
+  log.todayStoredEnter = await storedToday();
+  await shot('today-filled-1600.png');
   await reloadNewtab();
   await content(`document.body.click(); return true;`);
   await wait(300);
-  log.focusAfterReload = await focusInfo();
-  log.focusStoredReload = await storedToday();
+  log.todayAfterReload = await todayInfo();
+  log.todayStoredReload = await storedToday();
 
-  // Real click away saves and shows; Escape cancels.
-  await content(`document.querySelector('#foot-actions .today-btn').click(); return true;`);
+  // Real click-away saves and shows; Escape cancels.
+  await content(`document.querySelector('.today-note-btn').click(); return true;`);
   await wait(200);
   await driver.actions().sendKeys('saved by click away').perform();
   const brand = await driver.findElement(By.css('.brand'));
   await driver.actions().move({ origin: brand }).click().perform();
   await wait(500);
-  log.afterClickAway = await focusInfo();
-  log.storedClickAway = await storedToday();
-  await content(`document.querySelector('#foot-actions .today-btn').click(); return true;`);
+  log.todayAfterClickAway = await todayInfo();
+  log.todayStoredClickAway = await storedToday();
+  await content(`document.querySelector('.today-note-btn').click(); return true;`);
   await wait(200);
   await driver.actions().sendKeys('discard this edit').perform();
   await driver.actions().sendKeys(Key.ESCAPE).perform();
   await wait(400);
-  log.afterEscape = await focusInfo();
-  log.storedEscape = await storedToday();
+  log.todayAfterEscape = await todayInfo();
+  log.todayStoredEscape = await storedToday();
 
-  // Long value truncates inside the button and never overflows the page.
-  const longText = 'a long focus line that should truncate neatly inside the footer action button without breaking layout';
+  // Space t opens the same editor and the Space menu says "today".
+  await content(`document.body.click(); return true;`);
+  await wait(150);
+  await content(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })); return true;`);
+  await wait(200);
+  log.menu = await content(`return { open: !document.getElementById('leader-menu').hidden, text: document.getElementById('leader-menu').textContent.replace(/\\s+/g, ' ').trim(), t: document.querySelector('#leader-menu .leader-item[data-leader-key="t"]')?.textContent.replace(/\\s+/g, ' ').trim() || '' };`);
+  await content(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', bubbles: true, cancelable: true })); return true;`);
+  await wait(350);
+  log.spaceT = await todayInfo();
+  // Leave the editor before seeding a long saved value, otherwise the editor's
+  // blur-save correctly writes its own text back during reload.
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
+  await wait(300);
+
+  // Long value wraps right-aligned, stays above the footer and never causes horizontal overflow.
+  const longText = 'a long today goal that should wrap cleanly on the right side without colliding with the quick links or footer';
   await contentAsync(`await browser.storage.local.set({ today: ${JSON.stringify(longText)} }); return true;`);
   await reloadNewtab();
   await content(`document.body.click(); return true;`);
   await wait(300);
-  log.focusLongWide = await focusInfo();
+  log.todayLongWide = await todayInfo();
+  await shot('today-long-1600.png');
+  // Editing the long value shows the whole wrapped textarea (no clipped lines).
+  await content(`document.querySelector('.today-note-btn').click(); return true;`);
+  await wait(300);
+  log.todayLongEditing = await todayInfo();
+  await shot('today-long-editing-1600.png');
+  await driver.actions().sendKeys(Key.ESCAPE).perform();
+  await wait(300);
   try { await driver.manage().window().setRect({ width: 520, height: 1085 }); } catch {}
   await wait(400);
-  log.focusLongNarrow = await focusInfo();
-  await shot('focus-long-narrow-520.png');
+  log.todayLongNarrow = await todayInfo();
+  await shot('today-long-520.png');
+
+  // Responsive alignment and footer layout at key widths.
+  log.widths = {};
+  await contentAsync(`await browser.storage.local.set({ today: 'Ship the launch checklist' }); return true;`);
+  for (const width of [1600, 1280, 900, 760, 720, 680, 520]) {
+    try { await driver.manage().window().setRect({ width, height: 1085 }); } catch {}
+    await reloadNewtab();
+    await content(`document.body.click(); return true;`);
+    await wait(300);
+    const info = await todayInfo();
+    const foot = await content(`
+      const f = document.querySelector('.footbar');
+      const a = document.getElementById('foot-actions');
+      const buttons = [...a.querySelectorAll('.keybtn')].map((b) => { const r = b.getBoundingClientRect(); return { label: b.querySelector('.keytext')?.textContent || '', key: b.querySelector('.keycap')?.textContent || '', x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }; });
+      const cols = [...a.querySelectorAll('.foot-actions-col')].map((c) => { const r = c.getBoundingClientRect(); return { x: Math.round(r.x * 10) / 10, w: Math.round(r.width * 10) / 10, display: getComputedStyle(c).display, labels: [...c.querySelectorAll('.keytext')].map((b) => b.textContent) }; });
+      return { foot: { x: Math.round(f.getBoundingClientRect().x), right: Math.round(f.getBoundingClientRect().right), top: Math.round(f.getBoundingClientRect().top), h: Math.round(f.getBoundingClientRect().height * 10) / 10 }, actionsDisplay: getComputedStyle(a).display, gridCols: getComputedStyle(a).gridTemplateColumns, cols, buttons, docW: document.documentElement.scrollWidth, winW: window.innerWidth };
+    `);
+    log.widths[width] = {
+      actualWidth: info.doc.innerWidth,
+      actualHeight: info.doc.innerHeight,
+      today: { rect: info.host.rect, alignRight: info.alignRight, gapToFooter: info.gapToFooter, gapFromLinks: info.gapFromLinks, overlapsLinks: info.overlapsLinks, valueHeight: info.valueStyle?.height || 0, fontSize: info.valueStyle?.fontSize || '', keyBox: info.keyBox },
+      foot,
+      doc: info.doc
+    };
+    if ([1600, 720, 680, 520].includes(width)) await shot(`today-width-${width}.png`);
+  }
 
   // UI scales: quick-link keycaps stay aligned and default names fit.
   for (const scale of ['normal', 'compact', 'wide']) {
@@ -164,6 +246,7 @@ try {
     await content(`document.body.click(); return true;`);
     await wait(350);
     log[`links_${scale}`] = await linkInfo();
+    log[`today_${scale}`] = await todayInfo();
     await shot(`quicklinks-${scale}.png`);
   }
 
@@ -171,7 +254,6 @@ try {
   try { await driver.manage().window().setRect({ width: 520, height: 1085 }); } catch {}
   await wait(400);
   log.linksNarrow = await linkInfo();
-  await shot('quicklinks-narrow-520.png');
 
   console.log('probe82', JSON.stringify(log));
 } catch (e) {
