@@ -16,6 +16,7 @@
     "probe:park": "node tools/firefox-probes/probe78.mjs",
     "probe:links": "node tools/firefox-probes/probe79.mjs",
     "probe:library": "node tools/firefox-probes/probe80.mjs",
+    "probe:footer": "node tools/firefox-probes/probe81.mjs",
     "fixture": "node tools/firefox-probes/localserver.mjs",
     "icons": "node tools/firefox-probes/icon-shots.mjs"
   },

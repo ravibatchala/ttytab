@@ -42,9 +42,10 @@ try {
     return {
       welcomeHidden: document.getElementById('welcome-card').hidden,
       welcomeText: document.getElementById('welcome-card').textContent.replace(/\\s+/g, ' ').trim(),
-      footerLeft: document.getElementById('foot-left').textContent.replace(/\\s+/g, ' ').trim(),
-      footerRight: document.getElementById('foot-right').textContent.replace(/\\s+/g, ' ').trim(),
-      keycaps: [...document.querySelectorAll('#foot-left .keycap, #foot-left .keybtn, #foot-mid .keybtn, #foot-right .keybtn')].map(e => e.textContent.trim()).slice(0, 12),
+      footerStatus: document.getElementById('foot-status').textContent.replace(/\\s+/g, ' ').trim(),
+      footerActions: document.getElementById('foot-actions').textContent.replace(/\\s+/g, ' ').trim(),
+      footerButtons: [...document.querySelectorAll('#foot-actions .keybtn')].map(e => ({ text: e.textContent.replace(/\\s+/g, ' ').trim(), aria: e.getAttribute('aria-label') })),
+      keycaps: [...document.querySelectorAll('#foot-status .keycap, #foot-actions .keycap')].map(e => e.textContent.trim()).slice(0, 12),
       pill: document.getElementById('mode-pill').textContent,
       firstRunCopy: document.getElementById('continue-body').textContent.replace(/\\s+/g, ' ').trim()
     };
@@ -161,8 +162,7 @@ try {
 
   // Focused footer button: real Space presses it and does not open leader.
   await content(`
-    const btns = [...document.querySelectorAll('#foot-right .keybtn')];
-    const keysBtn = btns[btns.length - 1];
+    const keysBtn = document.querySelector('#foot-actions .keys-btn');
     keysBtn.focus();
     return document.activeElement === keysBtn;
   `);

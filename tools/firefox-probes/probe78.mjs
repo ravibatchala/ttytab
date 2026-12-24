@@ -133,7 +133,7 @@ try {
     tabs: await tabsUrls(),
     slots: await content(`return [...document.querySelectorAll('.slot')].map(s => ({ tag: s.querySelector('.slot-tag')?.textContent, title: s.querySelector('.slot-title')?.textContent, meta: s.querySelector('.slot-meta')?.textContent }));`),
     toast: await content(`return document.getElementById('toast')?.textContent.replace(/\\s+/g, ' ').trim() || '';`),
-    footer: await content(`return document.getElementById('foot-right').textContent.replace(/\\s+/g, ' ').trim();`)
+    footer: await content(`return document.getElementById('foot-actions').textContent.replace(/\\s+/g, ' ').trim();`)
   };
   // Undo unnamed park, then redo for persistence check? Undo -> tabs reopen and session removed.
   await content(`document.querySelector('#toast .toast-undo')?.click(); return true;`);

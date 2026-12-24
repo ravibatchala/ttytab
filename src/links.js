@@ -126,13 +126,26 @@ export function validateLinkInput(input, allLinks = [], editingId = null) {
   };
 }
 
-// The visible label for a quick link. When a link is named after its own
-// hotkey (for example name "x" with hotkey "x"), show the name once.
+// The visible label for a quick link. Always keep the hotkey and a readable
+// name as separate parts; when the name is just the hotkey (for example name
+// "x" with hotkey "x"), use the link's hostname so the tile still says where
+// it goes.
 export function quickLinkParts(link) {
   const key = String(link?.hotkey ?? '').toLowerCase();
   const name = String(link?.name ?? '');
   if (name.trim().toLowerCase() === key.trim().toLowerCase()) {
-    return [{ className: 'ql-key ql-name', text: name }];
+    let host = '';
+    try {
+      host = new URL(String(link?.url ?? '')).hostname.replace(/^www\./i, '');
+    } catch {
+      host = '';
+    }
+    if (host) {
+      return [
+        { className: 'ql-key', text: key },
+        { className: 'ql-name', text: host }
+      ];
+    }
   }
   return [
     { className: 'ql-key', text: key },

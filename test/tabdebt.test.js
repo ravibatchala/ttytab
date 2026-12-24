@@ -104,17 +104,22 @@ test('isNewTabPage recognises overridden and stock new tab urls', () => {
   assert.equal(isNewTabPage({ url: 'https://example.com' }), false);
 });
 
-test('footer shows all clear only when stale and dupes are both zero', () => {
-  assert.deepEqual(debtFooterParts({ stale: 0, dupes: 0 }), [{ kind: 'clear', text: 'all clear' }]);
+test('footer only lists old tabs and duplicates when there is work to do', () => {
+  assert.deepEqual(debtFooterParts({ stale: 0, dupes: 0 }), []);
+  assert.deepEqual(debtFooterParts({ stale: 1, dupes: 0 }), [
+    { kind: 'count', key: 'stale', value: 1, label: 'old tab' }
+  ]);
   assert.deepEqual(debtFooterParts({ stale: 2, dupes: 0 }), [
-    { kind: 'count', value: 2, label: 'stale' },
-    { kind: 'count', value: 0, label: 'dupes' }
+    { kind: 'count', key: 'stale', value: 2, label: 'old tabs' }
   ]);
   assert.deepEqual(debtFooterParts({ stale: 0, dupes: 1 }), [
-    { kind: 'count', value: 0, label: 'stale' },
-    { kind: 'count', value: 1, label: 'dupes' }
+    { kind: 'count', key: 'dupes', value: 1, label: 'duplicate' }
   ]);
-  assert.equal(debtFooterParts({}).length, 1);
+  assert.deepEqual(debtFooterParts({ stale: 3, dupes: 2 }), [
+    { kind: 'count', key: 'stale', value: 3, label: 'old tabs' },
+    { kind: 'count', key: 'dupes', value: 2, label: 'duplicates' }
+  ]);
+  assert.deepEqual(debtFooterParts({}), []);
 });
 
 test('discardableTabs is the stale set minus already discarded tabs', () => {

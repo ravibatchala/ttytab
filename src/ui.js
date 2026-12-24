@@ -71,7 +71,7 @@ const PILL_TITLES = {
 
 const PLACEHOLDERS = {
   urlbar: 'address bar focused \u00b7 press Esc for shortcuts',
-  normal: 'press / to search, or hit a key to jump',
+  normal: 'Search, or press a link key',
   insert: 'search tabs, bookmarks and history, or type /'
 };
 
@@ -197,11 +197,12 @@ function cacheElements() {
   els.toast = document.getElementById('toast');
   els.continueBody = document.getElementById('continue-body');
   els.continueHelper = document.getElementById('continue-helper');
+  els.continueNote = document.getElementById('continue-note');
   els.continueSection = document.querySelector('.continue');
   els.linksSection = document.querySelector('.links');
-  els.footLeft = document.getElementById('foot-left');
-  els.footMid = document.getElementById('foot-mid');
-  els.footRight = document.getElementById('foot-right');
+  els.footStatus = document.getElementById('foot-status');
+  els.footPageActions = document.getElementById('foot-page-actions');
+  els.footSystemActions = document.getElementById('foot-system-actions');
   els.links = document.getElementById('links');
   els.addLink = document.getElementById('add-link');
   els.drawer = document.getElementById('drawer');
@@ -228,29 +229,25 @@ function keycap(text) {
   return kbd;
 }
 
-function chordKeycap(text) {
-  const kbd = keycap(text);
-  kbd.classList.add('keycap-chord');
-  return kbd;
-}
-
 function renderContinue(state) {
   const body = els.continueBody;
   if (!body) return;
   const slots = state.continueSlots || [];
+  const pinned = (state.namedSessions || []).some((s) => s && s.pinnedSlot);
   const sig = JSON.stringify([
     slots.map((s) => [s.kind, s.slot || '', s.pinnedSlot || '', s.title, s.meta, s.action, s.sessionId || s.id || '', s.tag || '']),
-    state.firstRunHint
+    state.firstRunHint,
+    pinned
   ]);
   if (sig === lastContinueSig) return;
   lastContinueSig = sig;
 
+  if (els.continueNote) els.continueNote.hidden = !pinned;
   if (els.continueHelper) els.continueHelper.hidden = !slots.length;
   const frag = document.createDocumentFragment();
 
   if (!slots.length) {
-    frag.append(make('p', 'empty-line', 'nothing closed or parked yet'));
-    frag.append(make('p', 'empty-line', 'closed windows and parked sessions appear here'));
+    frag.append(make('p', 'empty-line', 'Parked tabs and closed windows appear here.'));
     const parkAction = make('button', 'empty-action', 'park tabs');
     parkAction.type = 'button';
     parkAction.addEventListener('click', () => openParkPicker());
@@ -527,103 +524,141 @@ export async function initToday() {
 }
 
 let lastFootSig = '';
+
+function footButton({ label, key, ariaLabel, title, className = '', due = '', onClick }) {
+  const btn = make('button', `keybtn${className ? ` ${className}` : ''}`);
+  btn.type = 'button';
+  btn.setAttribute('aria-label', ariaLabel);
+  btn.title = title || ariaLabel;
+  const text = make('span', 'foot-label');
+  text.append(make('span', 'keytext', label));
+  if (due) text.append(make('span', 'foot-due', due));
+  const k = keycap(key);
+  k.setAttribute('aria-hidden', 'true');
+  btn.append(text, k);
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
 function renderFooter(state) {
-  if (!els.footLeft) return;
+  if (!els.footStatus || !els.footPageActions || !els.footSystemActions) return;
   const c = state.counts || { tabs: 0, stale: 0, dupes: 0 };
   const savedInfo = savedSummary(state);
   const savedCount = savedInfo.count;
   const due = savedInfo.due;
-  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, state.today, state.todayEditing, savedCount, due]);
+  const hasContinue = (state.continueSlots || []).length > 0;
+  const sig = JSON.stringify([
+    c.tabs,
+    c.stale,
+    c.dupes,
+    state.today,
+    state.todayEditing,
+    savedCount,
+    due,
+    hasContinue
+  ]);
   if (sig === lastFootSig) return;
   lastFootSig = sig;
 
-  const left = document.createDocumentFragment();
-  const addCount = (value, label) => {
-    const cls = label === 'tabs' ? 'stat-tabs' : label === 'stale' ? 'stat-stale' : 'stat-dupes';
-    const span = make('span', `${cls}${value > 0 ? '' : ' is-zero'}`, `${value} ${label}`);
-    left.append(span);
-  };
-  addCount(c.tabs, 'tabs');
-  left.append(make('span', 'sep', '\u00b7'));
-  const parts = debtFooterParts(c);
-  parts.forEach((part, i) => {
-    if (part.kind === 'clear') {
-      left.append(make('span', 'all-clear', part.text));
-      return;
-    }
-    if (i > 0) left.append(make('span', 'sep', '\u00b7'));
-    addCount(part.value, part.label);
-  });
-  left.append(make('span', 'sep', '\u00b7'));
-  const park = make('button', 'keybtn park-btn');
-  park.type = 'button';
-  park.setAttribute('aria-label', 'Park tabs, space then p');
-  park.append(chordKeycap('space p'), make('span', 'keytext', 'park tabs'));
-  park.addEventListener('click', () => openParkPicker());
-  left.append(park);
-  left.append(make('span', 'sep', '\u00b7'));
-  const cleanup = make('button', 'keybtn cleanup-btn');
-  cleanup.type = 'button';
-  cleanup.setAttribute('aria-label', 'Clean up stale tabs, space then c');
-  cleanup.append(chordKeycap('space c'), make('span', 'keytext', 'clean up'));
-  cleanup.addEventListener('click', () => sweepStale());
-  left.append(cleanup);
-  els.footLeft.replaceChildren(left);
-
-  if (els.footMid) {
-    let todayNode;
-    if (state.todayEditing) {
-      todayNode = buildTodayInput(state);
-    } else {
-      todayNode = make('button', 'keybtn today-btn');
-      todayNode.type = 'button';
-      todayNode.setAttribute('aria-label', 'Edit the today line, space then t');
-      todayNode.append(chordKeycap('space t'));
-      if (state.today) {
-        todayNode.append(make('span', 'today-label', 'today: '), make('span', 'today-text', state.today));
-      } else {
-        todayNode.append(make('span', 'today-text is-empty', "set today's focus"));
-      }
-      todayNode.addEventListener('click', () => startTodayEdit());
-    }
-    els.footMid.replaceChildren(todayNode);
-    if (state.todayEditing) {
-      todayNode.focus();
-      todayNode.select();
-    }
+  // One status line: always the tab count, plus only the work that needs doing.
+  const status = document.createDocumentFragment();
+  const stats = make('div', 'foot-stats');
+  stats.append(
+    make(
+      'span',
+      `stat-tabs${c.tabs > 0 ? '' : ' is-zero'}`,
+      `${c.tabs} ${c.tabs === 1 ? 'tab' : 'tabs'}`
+    )
+  );
+  for (const part of debtFooterParts(c)) {
+    const cls = part.key === 'stale' ? 'stat-stale' : 'stat-dupes';
+    stats.append(make('span', cls, `${part.value} ${part.label}`));
   }
+  status.append(stats, make('span', 'foot-legend', 'press Space, then the letter'));
+  els.footStatus.replaceChildren(status);
 
-  if (els.footRight) {
-    const right = document.createDocumentFragment();
-
-    const readBtn = make('button', 'keybtn');
-    readBtn.type = 'button';
-    readBtn.setAttribute(
-      'aria-label',
-      `Toggle saved, space then s, ${savedCount} ${savedCount === 1 ? 'entry' : 'entries'}${due ? `, ${due} due` : ''}`
+  // Page actions. Park belongs to the footer only while Continue has rows;
+  // the empty Continue state carries its own clickable "park tabs" button.
+  const pageActions = document.createDocumentFragment();
+  if (hasContinue) {
+    pageActions.append(
+      footButton({
+        label: 'park',
+        key: 'p',
+        ariaLabel: 'Park tabs, press Space then P',
+        title: 'Park tabs, press Space then P',
+        className: 'park-btn',
+        onClick: () => openParkPicker()
+      })
     );
-    readBtn.append(chordKeycap('space s'), make('span', 'keytext', `saved (${savedCount})`));
-    // The due suffix is dim and only appears while something is due.
-    if (due > 0) readBtn.append(make('span', 'foot-due', ` \u00b7 ${due} due`));
-    readBtn.addEventListener('click', () => toggleDrawer());
-    right.append(readBtn);
-
-    const cfgBtn = make('button', 'keybtn');
-    cfgBtn.type = 'button';
-    cfgBtn.setAttribute('aria-label', 'Open config, key ,');
-    cfgBtn.append(keycap(','), make('span', 'keytext', 'config'));
-    cfgBtn.addEventListener('click', () => openConfigOverlay());
-    right.append(cfgBtn);
-
-    const keysBtn = make('button', 'keybtn');
-    keysBtn.type = 'button';
-    keysBtn.setAttribute('aria-label', 'Show keys, key ?');
-    keysBtn.append(keycap('?'), make('span', 'keytext', 'keys'));
-    keysBtn.addEventListener('click', () => openKeysOverlay());
-    right.append(keysBtn);
-
-    els.footRight.replaceChildren(right);
   }
+  pageActions.append(
+    footButton({
+      label: 'clean up',
+      key: 'c',
+      ariaLabel: 'Clean up old tabs, press Space then C',
+      title: 'Clean up old tabs, press Space then C',
+      className: 'cleanup-btn',
+      onClick: () => sweepStale()
+    })
+  );
+  let focusNode;
+  if (state.todayEditing) {
+    focusNode = buildTodayInput(state);
+  } else {
+    focusNode = footButton({
+      label: 'focus',
+      key: 't',
+      ariaLabel: state.today
+        ? `Edit today's focus: ${state.today}, press Space then T`
+        : "Edit today's focus, press Space then T",
+      title: state.today ? `today: ${state.today}` : "Edit today's focus",
+      className: 'today-btn',
+      onClick: () => startTodayEdit()
+    });
+  }
+  pageActions.append(focusNode);
+  els.footPageActions.replaceChildren(pageActions);
+  if (state.todayEditing) {
+    focusNode.focus();
+    focusNode.select();
+  }
+
+  // Saved, config and keys. Config/comma and keys/? are single keys, not
+  // Space chords, so their labels name those keys directly.
+  const systemActions = document.createDocumentFragment();
+  systemActions.append(
+    footButton({
+      label: `saved (${savedCount})`,
+      key: 's',
+      due: due > 0 ? `${due} due` : '',
+      ariaLabel: `Toggle saved, press Space then S, ${savedCount} ${savedCount === 1 ? 'entry' : 'entries'}${due ? `, ${due} due` : ''}`,
+      title: due > 0 ? `Saved library: ${due} due` : 'Saved library',
+      className: 'saved-btn',
+      onClick: () => toggleDrawer()
+    })
+  );
+  systemActions.append(
+    footButton({
+      label: 'config',
+      key: ',',
+      ariaLabel: 'Open config, key comma',
+      title: 'Open config, key comma',
+      className: 'config-btn',
+      onClick: () => openConfigOverlay()
+    })
+  );
+  systemActions.append(
+    footButton({
+      label: 'keys',
+      key: '?',
+      ariaLabel: 'Show keys, key question mark',
+      title: 'Show keys, key question mark',
+      className: 'keys-btn',
+      onClick: () => openKeysOverlay()
+    })
+  );
+  els.footSystemActions.replaceChildren(systemActions);
 }
 
 // --- saved drawer (sessions + read later) ---------------------------------

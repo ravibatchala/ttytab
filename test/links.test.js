@@ -125,10 +125,20 @@ test('quick-link open dots skip new links and report matching links', () => {
   assert.equal(linkHasOpenTab(links[1], tabs, 1), false);
 });
 
-test('a link named after its hotkey renders its name once', () => {
-  assert.deepEqual(quickLinkParts({ name: 'x', hotkey: 'x' }), [{ className: 'ql-key ql-name', text: 'x' }]);
-  assert.deepEqual(quickLinkParts({ name: 'X', hotkey: 'x' }), [{ className: 'ql-key ql-name', text: 'X' }]);
-  assert.deepEqual(quickLinkParts({ name: 'github', hotkey: 'g' }), [
+test('quick-link parts always separate the hotkey and a readable name', () => {
+  assert.deepEqual(quickLinkParts({ name: 'x', url: 'https://x.com', hotkey: 'x' }), [
+    { className: 'ql-key', text: 'x' },
+    { className: 'ql-name', text: 'x.com' }
+  ]);
+  assert.deepEqual(quickLinkParts({ name: 'X', url: 'https://www.x.com/path', hotkey: 'x' }), [
+    { className: 'ql-key', text: 'x' },
+    { className: 'ql-name', text: 'x.com' }
+  ]);
+  assert.deepEqual(quickLinkParts({ name: 'x', hotkey: 'x' }), [
+    { className: 'ql-key', text: 'x' },
+    { className: 'ql-name', text: 'x' }
+  ]);
+  assert.deepEqual(quickLinkParts({ name: 'github', url: 'https://github.com', hotkey: 'g' }), [
     { className: 'ql-key', text: 'g' },
     { className: 'ql-name', text: 'github' }
   ]);

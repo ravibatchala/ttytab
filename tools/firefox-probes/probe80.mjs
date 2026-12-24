@@ -68,7 +68,7 @@ try {
   log.welcomeDismissed = await content(`return { hidden: document.getElementById('welcome-card').hidden, stored: localStorage.getItem('newtab.welcome.v1') };`);
   log.emptyContinue = await content(`return document.getElementById('continue-body').textContent.replace(/\\s+/g, ' ').trim();`);
   // Saved drawer empty via one click on saved footer button.
-  await content(`document.querySelector('#foot-right .keybtn').click(); return true;`);
+  await content(`document.querySelector('#foot-actions .saved-btn').click(); return true;`);
   await wait(600);
   log.emptyDrawer = await drawerInfo();
   await content(`document.querySelector('.drawer-close').click(); return true;`);
@@ -95,7 +95,7 @@ try {
   `);
   await reloadNewtab();
   await wait(500);
-  log.seededFooter = await content(`return { left: document.getElementById('foot-left').textContent.replace(/\\s+/g, ' ').trim(), right: document.getElementById('foot-right').textContent.replace(/\\s+/g, ' ').trim() };`);
+  log.seededFooter = await content(`return { status: document.getElementById('foot-status').textContent.replace(/\\s+/g, ' ').trim(), actions: document.getElementById('foot-actions').textContent.replace(/\\s+/g, ' ').trim() };`);
   await space('s', 'KeyS');
   log.drawerSeeded = await drawerInfo();
 
@@ -122,7 +122,7 @@ try {
     return true;
   `);
   await wait(800);
-  log.afterArchiveRestore = { drawer: await drawerInfo(), footer: await content(`return document.getElementById('foot-right').textContent.replace(/\\s+/g, ' ').trim();`) };
+  log.afterArchiveRestore = { drawer: await drawerInfo(), footer: await content(`return document.getElementById('foot-actions').textContent.replace(/\\s+/g, ' ').trim();`) };
   // Back to saved and close drawer.
   await content(`document.querySelector('.drawer-mode')?.click(); return true;`);
   await wait(400);
@@ -228,7 +228,7 @@ try {
   await wait(900);
   log.tip = await content(`
     const tip = document.getElementById('park-tip');
-    return { welcomeHidden: document.getElementById('welcome-card').hidden, visible: !tip.hidden, text: document.getElementById('park-tip-action')?.textContent || '', tabsText: document.getElementById('foot-left').textContent.replace(/\\s+/g, ' ').trim() };
+    return { welcomeHidden: document.getElementById('welcome-card').hidden, visible: !tip.hidden, text: document.getElementById('park-tip-action')?.textContent || '', tabsText: document.getElementById('foot-status').textContent.replace(/\\s+/g, ' ').trim() };
   `);
   await content(`document.getElementById('park-tip-close')?.click(); return true;`);
   await wait(200);

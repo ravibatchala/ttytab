@@ -188,16 +188,19 @@ export function counts(tabs, { now = Date.now(), staleDays = 3, scope = 'window'
   return { tabs: real.length, stale, dupes };
 }
 
-// Footer debt parts: stale and dupes when either is non-zero, otherwise one
-// dim "all clear" in their place.
+// Footer work indicators: only stale and duplicate counts that need action.
+// Zero counts (and an "all clear" line) are intentionally omitted.
 export function debtFooterParts(counts = {}) {
   const stale = Math.max(0, Number.isFinite(counts.stale) ? counts.stale : 0);
   const dupes = Math.max(0, Number.isFinite(counts.dupes) ? counts.dupes : 0);
-  if (stale === 0 && dupes === 0) return [{ kind: 'clear', text: 'all clear' }];
-  return [
-    { kind: 'count', value: stale, label: 'stale' },
-    { kind: 'count', value: dupes, label: 'dupes' }
-  ];
+  const parts = [];
+  if (stale > 0) {
+    parts.push({ kind: 'count', key: 'stale', value: stale, label: stale === 1 ? 'old tab' : 'old tabs' });
+  }
+  if (dupes > 0) {
+    parts.push({ kind: 'count', key: 'dupes', value: dupes, label: dupes === 1 ? 'duplicate' : 'duplicates' });
+  }
+  return parts;
 }
 
 // --- browser glue ---------------------------------------------------------
