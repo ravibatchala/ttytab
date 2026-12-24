@@ -2,6 +2,8 @@ export default {
   ignoreFiles: [
     'test',
     'test/**',
+    'tools',
+    'tools/**',
     '*.md',
     'package.json',
     'package-lock.json',
@@ -17,7 +19,8 @@ export default {
     'docs/**',
     'web-ext-artifacts',
     'web-ext-artifacts/**',
-    '.web-ext-config.mjs'
+    '.web-ext-config.mjs',
+    '.gitignore'
   ],
   build: {
     overwriteDest: true

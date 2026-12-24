@@ -1,0 +1,18 @@
+{
+  "name": "ttytab",
+  "private": true,
+  "version": "3.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "lint": "web-ext lint",
+    "build": "web-ext build",
+    "start": "web-ext run",
+    "probe": "node tools/firefox-probes/probe73.mjs",
+    "fixture": "node tools/firefox-probes/localserver.mjs",
+    "icons": "node tools/firefox-probes/icon-shots.mjs"
+  },
+  "devDependencies": {
+    "selenium-webdriver": "^4.51.0"
+  }
+}

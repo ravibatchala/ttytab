@@ -1,0 +1,42 @@
+# Firefox probes
+
+These are the Selenium/geckodriver probes used to verify real browser
+behaviour (toolbar focus, private-window isolation, omnibox, toasts, search
+flow, theme/UI layout and the release-polish checks). They are dev tools only:
+none of this directory is packaged in the AMO zip.
+
+## Setup
+
+Run everything from the repository root.
+
+```sh
+npm install                         # installs selenium-webdriver (devDependency)
+npx --yes web-ext@latest build      # creates web-ext-artifacts/ttytab-3.0.0.zip
+npm run fixture                     # local fixture pages on http://127.0.0.1:8791
+geckodriver --port 4445 &           # geckodriver must be on PATH / installed separately
+```
+
+The scripts assume macOS Firefox at `/Applications/Firefox.app/Contents/MacOS/firefox`
+and a geckodriver WebDriver endpoint at `http://127.0.0.1:4445`. Edit
+`options.setBinary()` / `.usingServer()` in a probe if your setup differs.
+Each probe launches a fresh temporary Firefox profile, installs the zip as a
+temporary add-on, and prints a JSON line (`probeNN {...}`) to stdout.
+
+## What each probe covers
+
+| Probe | Coverage |
+| --- | --- |
+| `probe60.mjs`, `probe61.mjs`, `probe62.mjs` | Final v3 layout: 900px centre column, prompt/Continue geometry, palette overlay, wide/compact scales, themes, URL BAR and empty/first-run Continue copy. |
+| `probe63.mjs`, `probe64.mjs` | UX polish: URL BAR dimming (links 0.32, hints 0.25, brand dot 0.35), tile dimensions/overflow, slash Tab completion, palette inert/dimmed background, short-viewport scrolling, read-later `keepAfterOpening` default and false behaviour. |
+| `probe65.mjs`, `probe66.mjs`, `probe67.mjs` | Private-window isolation with `Run in Private Windows`: quick-link dots/jumps, recents, palette search, Continue closed sessions, read-later `priv:` keys, omnibox suggestions and `storage.local` separation. |
+| `probe68.mjs` | `/park <name>` shows the parked session name instead of the tabs it just closed (own-close snapshot suppression). |
+| `probe69.mjs` | `/dupe` no longer leaves the closed duplicate as a Continue row, immediately or after reload (`ownClosed` markers). |
+| `probe70.mjs` | `/read <url>` keeps query strings; `Shift+Enter` on an unmatched web row opens a new foreground search tab and closes the old new-tab page. |
+| `probe71.mjs`, `probe72.mjs` | New tabs created as inactive `about:blank` receive `browser.search.search({ query, tabId })` without the new-tab override racing navigation. |
+| `probe73.mjs` | Continue source tags (`parked`, `swept`, `closed`), named-session inline rename (Enter/Esc), `Alt`+hotkey and `Alt`+click background quick links, `?` overlay hint, and the one-time `keepAfterOpening` default migration (`true` once, later explicit `false` respected). |
+| `localserver.mjs` | Tiny fixture server at `http://127.0.0.1:8791` used by the probes for local tabs/bookmarks/history; start with `npm run fixture`. |
+| `icon-shots.mjs` | Regenerates the six `docs/icon-*.png` dark/light screenshots (2560×1566 chrome-context captures: tab strip, vertical-tabs sidebar, `about:addons` Extensions card). Run with `npm run icons` after a build. |
+
+Probes write report JSON/run logs next to the scripts; those are gitignored.
+The unit tests (`node --test`) are the fast source of truth for pure logic;
+probes are the slower real-Firefox checks for browser glue.
