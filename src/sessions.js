@@ -7,7 +7,7 @@ import { getStored, setStored, writeCache } from './storage.js';
 import { armUndo } from './undo.js';
 import { registerCommand, setNamedSessionRestorer } from './palette.js';
 import { formatWake, reviewDaysFor } from './readlater-core.js';
-import { filterClosedSessionsByContext, tabInContext } from './ranking.js';
+import { filterClosedSessionsByContext, tabInContext, normalizeUrl } from './ranking.js';
 import { currentTabContext } from './recents.js';
 
 const DAY = 86400000;
@@ -295,6 +295,35 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   const multi = [];
   const singles = [];
 
+  // /park <name> and sweep close tabs via tabs.remove, which Firefox also
+  // records as recently closed single tabs. Suppress those own-close entries
+  // (URLs match a swept/named-park snapshot within a short window around its
+  // creation) so Continue shows the named/swept session instead of tab names.
+  const ownClosedUrls = new Map();
+  const addOwnClosed = (tabs, at) => {
+    if (!Array.isArray(tabs) || !Number.isFinite(at)) return;
+    for (const tab of tabs) {
+      const norm = normalizeUrl(tab && tab.url);
+      if (!norm) continue;
+      if (!ownClosedUrls.has(norm)) ownClosedUrls.set(norm, []);
+      ownClosedUrls.get(norm).push(at);
+    }
+  };
+  for (const session of Array.isArray(swept) ? swept : []) {
+    if (session) addOwnClosed(session.tabs, session.createdAt);
+  }
+  const namedOption = Array.isArray(options.namedSessions) ? options.namedSessions : [];
+  for (const session of namedOption) {
+    if (session && session.origin === 'park') addOwnClosed(session.tabs, session.createdAt);
+  }
+  const isOwnCloseEntry = (tabs, time) => {
+    if (!ownClosedUrls.size || !tabs.length) return false;
+    return tabs.every((tab) => {
+      const times = ownClosedUrls.get(normalizeUrl(tab.url));
+      return Boolean(times && times.some((at) => time >= at - 1000 && time <= at + 30000));
+    });
+  };
+
   for (const s of recentClosed) {
     if (!s) continue;
     const time = s.lastModified || now;
@@ -303,6 +332,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     if (s.window && Array.isArray(s.window.tabs)) {
       const tabs = withoutOwnPages(s.window.tabs, extensionUrl);
       if (!tabs.length) continue;
+      if (isOwnCloseEntry(tabs, time)) continue;
       const sessionId = s.window.sessionId || s.id;
       if (!sessionId) continue;
       const candidate = { kind: 'closed', id: String(sessionId), tabs, time };
@@ -311,6 +341,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     } else if (s.tab) {
       const tabs = withoutOwnPages([s.tab], extensionUrl);
       if (!tabs.length) continue;
+      if (isOwnCloseEntry(tabs, time)) continue;
       const sessionId = s.tab.sessionId || s.id;
       if (!sessionId) continue;
       singles.push({ kind: 'closed', id: String(sessionId), tabs, time });
