@@ -2,12 +2,33 @@ import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
-import { restoreSlot, dismissContinueSlot, relativeTime, removeNamedSession, restoreNamedSession, renameNamedSession, setNamedPin, CONTINUE_SLOTS } from './sessions.js';
+import {
+  restoreSlot,
+  dismissContinueSlot,
+  relativeTime,
+  removeNamedSession,
+  restoreNamedSession,
+  renameNamedSession,
+  setNamedPin,
+  CONTINUE_SLOTS,
+  confirmParkFlow,
+  cancelParkFlow,
+  parkToggleTab,
+  parkToggleSite,
+  parkSelectAll,
+  parkSetFilter,
+  previewParkSelection,
+  parkFilteredTabs,
+  parkSelectedCount,
+  openNamedSessionTab,
+  openParkPicker,
+  restoreSwept
+} from './sessions.js';
 import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
-import { registerKey, openKeysOverlay } from './keys.js';
-import { getStored, setStored, writeCache, hintRowVisible } from './storage.js';
+import { registerKey, openKeysOverlay, runLeaderAction, dismissWelcome } from './keys.js';
+import { getStored, setStored, writeCache, hintRowVisible, markParkTipDismissed } from './storage.js';
 import {
   savedSummary,
   toggleDrawer,
@@ -25,7 +46,9 @@ import {
   readLaterStatus,
   isActivelySnoozed,
   dueReadLaterItems,
-  reviewDaysFor
+  reviewDaysFor,
+  openArchived,
+  restoreArchived
 } from './readlater.js';
 import { APP_NAME } from './brand.js';
 import { slashCompletion } from './parse.js';
@@ -35,9 +58,9 @@ const els = {};
 let lastContinueSig = '';
 
 const PILLS = {
-  urlbar: 'URL BAR \u00b7 esc',
-  normal: 'NORMAL',
-  insert: 'INSERT'
+  urlbar: 'ADDRESS BAR \u00b7 esc',
+  normal: 'SHORTCUTS',
+  insert: 'TYPING'
 };
 
 const PILL_TITLES = {
@@ -182,6 +205,13 @@ function cacheElements() {
   els.links = document.getElementById('links');
   els.addLink = document.getElementById('add-link');
   els.drawer = document.getElementById('drawer');
+  els.parkDialog = document.getElementById('park-dialog');
+  els.leaderMenu = document.getElementById('leader-menu');
+  els.welcomeCard = document.getElementById('welcome-card');
+  els.welcomeGot = document.getElementById('welcome-got');
+  els.parkTip = document.getElementById('park-tip');
+  els.parkTipAction = document.getElementById('park-tip-action');
+  els.parkTipClose = document.getElementById('park-tip-close');
 }
 
 function make(tag, className, text) {
@@ -195,6 +225,12 @@ function keycap(text) {
   const kbd = document.createElement('kbd');
   kbd.className = 'keycap';
   kbd.textContent = text;
+  return kbd;
+}
+
+function chordKeycap(text) {
+  const kbd = keycap(text);
+  kbd.classList.add('keycap-chord');
   return kbd;
 }
 
@@ -213,12 +249,12 @@ function renderContinue(state) {
   const frag = document.createDocumentFragment();
 
   if (!slots.length) {
-    frag.append(make('p', 'empty-line', 'nothing closed yet'));
-    frag.append(make('p', 'empty-line', 'close a window and it lands here'));
-    if (state.firstRunHint) {
-      frag.append(make('p', 'empty-line', 'press Esc, then ? for keys'));
-      frag.append(make('p', 'empty-line', 'or type tt in the address bar'));
-    }
+    frag.append(make('p', 'empty-line', 'nothing closed or parked yet'));
+    frag.append(make('p', 'empty-line', 'closed windows and parked sessions appear here'));
+    const parkAction = make('button', 'empty-action', 'park tabs');
+    parkAction.type = 'button';
+    parkAction.addEventListener('click', () => openParkPicker());
+    frag.append(parkAction);
     body.replaceChildren(frag);
     return;
   }
@@ -238,7 +274,7 @@ function renderContinue(state) {
       `Restore ${slot.title}, ${slot.meta}, key ${slotNo}${pinned ? `, pinned slot ${pinned}` : ''}`
     );
     btn.append(keycap(String(slotNo)));
-    const tag = slot.tag || (slot.kind === 'closed' ? 'closed' : slot.kind === 'swept' ? 'swept' : slot.kind === 'snoozed' ? 'snoozed' : 'parked');
+    const tag = slot.tag || (slot.kind === 'closed' ? 'closed' : slot.kind === 'swept' ? 'cleaned' : slot.kind === 'snoozed' ? 'snoozed' : 'parked');
     btn.append(make('span', 'slot-tag', tag), make('span', 'slot-title', slot.title));
     if (pinned) {
       const pin = make('span', 'pin-dot');
@@ -369,7 +405,7 @@ function renderPalette(state) {
     addHint('\u23ce', 'open');
     addHint('shift \u23ce', 'new tab');
     if (slashCompletion(state.query, state.rows[state.selected])) addHint('tab', 'complete');
-    addHint('esc', 'normal');
+    addHint('esc', 'leave');
     const count = state.rows.length;
     foot.append(make('span', 'count', `${count} ${count === 1 ? 'result' : 'results'}`));
     els.paletteFoot.replaceChildren(foot);
@@ -477,10 +513,10 @@ export async function initToday() {
   registerKey({
     id: 'today',
     key: 't',
-    display: 't',
-    label: 'Edit the today line',
+    display: 'space t',
+    label: "Edit today's focus",
     group: 'Focus',
-    mode: 'normal',
+    mode: 'leader',
     run: () => startTodayEdit()
   });
   const stored = await getStored('today');
@@ -519,12 +555,19 @@ function renderFooter(state) {
     addCount(part.value, part.label);
   });
   left.append(make('span', 'sep', '\u00b7'));
-  const sweep = make('button', 'keybtn');
-  sweep.type = 'button';
-  sweep.setAttribute('aria-label', 'Sweep stale tabs, key s');
-  sweep.append(keycap('s'), make('span', 'keytext', 'sweep'));
-  sweep.addEventListener('click', () => sweepStale());
-  left.append(sweep);
+  const park = make('button', 'keybtn park-btn');
+  park.type = 'button';
+  park.setAttribute('aria-label', 'Park tabs, space then p');
+  park.append(chordKeycap('space p'), make('span', 'keytext', 'park tabs'));
+  park.addEventListener('click', () => openParkPicker());
+  left.append(park);
+  left.append(make('span', 'sep', '\u00b7'));
+  const cleanup = make('button', 'keybtn cleanup-btn');
+  cleanup.type = 'button';
+  cleanup.setAttribute('aria-label', 'Clean up stale tabs, space then c');
+  cleanup.append(chordKeycap('space c'), make('span', 'keytext', 'clean up'));
+  cleanup.addEventListener('click', () => sweepStale());
+  left.append(cleanup);
   els.footLeft.replaceChildren(left);
 
   if (els.footMid) {
@@ -534,8 +577,8 @@ function renderFooter(state) {
     } else {
       todayNode = make('button', 'keybtn today-btn');
       todayNode.type = 'button';
-      todayNode.setAttribute('aria-label', 'Edit the today line, key t');
-      todayNode.append(keycap('t'));
+      todayNode.setAttribute('aria-label', 'Edit the today line, space then t');
+      todayNode.append(chordKeycap('space t'));
       if (state.today) {
         todayNode.append(make('span', 'today-label', 'today: '), make('span', 'today-text', state.today));
       } else {
@@ -557,9 +600,9 @@ function renderFooter(state) {
     readBtn.type = 'button';
     readBtn.setAttribute(
       'aria-label',
-      `Toggle saved, key l, ${savedCount} ${savedCount === 1 ? 'entry' : 'entries'}${due ? `, ${due} due` : ''}`
+      `Toggle saved, space then s, ${savedCount} ${savedCount === 1 ? 'entry' : 'entries'}${due ? `, ${due} due` : ''}`
     );
-    readBtn.append(keycap('l'), make('span', 'keytext', `saved (${savedCount})`));
+    readBtn.append(chordKeycap('space s'), make('span', 'keytext', `saved (${savedCount})`));
     // The due suffix is dim and only appears while something is due.
     if (due > 0) readBtn.append(make('span', 'foot-due', ` \u00b7 ${due} due`));
     readBtn.addEventListener('click', () => toggleDrawer());
@@ -588,6 +631,7 @@ function renderFooter(state) {
 let drawerSig = '';
 let editingSessionId = null;
 const expandedSwept = new Set();
+const expandedNamed = new Set();
 
 function drawerStatusLine(kind, item, now, reviewDays) {
   const st = readLaterStatus(item, now, reviewDays);
@@ -609,7 +653,7 @@ function itemActionButton(text, cls, label, onClick, title) {
 // Due items get keep and drop; fresh items only need a way to drop. Every
 // item also offers the three local-time snooze presets.
 function appendLifecycleActions(row, kind, item, status, now) {
-  const titleText = kind === 'page' ? item.title || item.url : `swept session ${item.id}`;
+  const titleText = kind === 'page' ? item.title || item.url : `cleaned up session ${item.id}`;
   const actions = make('div', 'drawer-actions');
   if (status === 'due') {
     actions.append(
@@ -650,13 +694,14 @@ function renderDrawer(state) {
   const archive = state.readArchive || [];
   const mode = state.drawerMode === 'archive' ? 'archive' : 'active';
   const now = Date.now();
-  // Snoozed items leave the drawer until their snooze time comes due.
-  const swept = (state.swept || []).filter((s) => !isActivelySnoozed(s, now));
-  const saved = (state.savedPages || []).filter((p) => !isActivelySnoozed(p, now));
+  const swept = (state.swept || []).filter(Boolean);
+  const allSavedPages = (state.savedPages || []).filter(Boolean);
+  const snoozedPages = allSavedPages.filter((p) => isActivelySnoozed(p, now));
+  const saved = allSavedPages.filter((p) => !isActivelySnoozed(p, now));
   const named = [...(state.namedSessions || [])].sort(
     (a, b) => (a.pinnedSlot || 99) - (b.pinnedSlot || 99) || (b.createdAt || 0) - (a.createdAt || 0)
   );
-  const readLaterRows = swept.length + saved.length;
+  const readLaterRows = saved.length;
   const sig = JSON.stringify([
     mode,
     (state.swept || []).map((s) => [s.id, s.title || '', s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
@@ -665,6 +710,7 @@ function renderDrawer(state) {
     archive.map((a) => [a.id, a.kind, a.archivedAt, a.url || '', a.tabs ? a.tabs.length : 0]),
     editingSessionId,
     [...expandedSwept],
+    [...expandedNamed],
     reviewDaysFor(state.config),
     Math.floor(now / 60000)
   ]);
@@ -715,24 +761,38 @@ function renderDrawer(state) {
   if (mode === 'archive') {
     if (!archive.length) {
       body.append(make('p', 'empty-line', 'archive is empty'));
+      body.append(make('p', 'empty-line', 'old read-later pages appear here after review'));
     } else {
       const group = make('section', 'drawer-group');
       group.append(make('h3', 'drawer-group-title', `archived (${archive.length})`));
       for (const entry of archive) {
         const isSwept = entry.kind === 'swept';
         const n = isSwept && Array.isArray(entry.tabs) ? entry.tabs.length : 0;
-        const label = isSwept ? `swept \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}` : entry.title || entry.url;
+        const label = isSwept ? `cleaned up \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}` : entry.title || entry.url;
         const row = make('div', 'drawer-item drawer-archived');
         row.dataset.itemKind = 'archive';
         row.dataset.itemId = entry.id;
-        const name = make('span', 'drawer-open drawer-static', label);
-        name.title = isSwept ? `${n} ${n === 1 ? 'tab' : 'tabs'} from a swept session` : entry.url;
+        const name = isSwept
+          ? make('span', 'drawer-open drawer-static', label)
+          : make('button', 'drawer-open', label);
+        if (!isSwept) {
+          name.type = 'button';
+          name.title = entry.url;
+          name.setAttribute('aria-label', `Open archived page ${label}`);
+          name.addEventListener('click', () => openArchived(entry.id));
+        } else {
+          name.title = `${n} ${n === 1 ? 'tab' : 'tabs'} from a cleaned up session`;
+        }
         const sub = make('span', 'drawer-sub', `archived ${relativeTime(entry.archivedAt, now)}`);
+        const restore = make('button', 'drawer-act drawer-restore-archived', 'restore');
+        restore.type = 'button';
+        restore.setAttribute('aria-label', `Restore ${label} from the archive`);
+        restore.addEventListener('click', () => restoreArchived(entry.id));
         const remove = make('button', 'drawer-remove', 'remove');
         remove.type = 'button';
         remove.setAttribute('aria-label', `Remove ${label} from the archive`);
         remove.addEventListener('click', () => removeArchived(entry.id));
-        row.append(name, sub, remove);
+        row.append(name, sub, restore, remove);
         group.append(row);
       }
       body.append(group);
@@ -761,8 +821,14 @@ function renderDrawer(state) {
       }
     }
 
-    if (!swept.length && !saved.length && !named.length) {
+    if (!swept.length && !saved.length && !named.length && !snoozedPages.length) {
       body.append(make('p', 'empty-line', 'nothing saved yet'));
+      body.append(make('p', 'empty-line', 'parked sessions and read-later pages appear here'));
+      body.append(make('p', 'empty-line', 'press space p to park tabs \u00b7 /read <url> saves a page'));
+      const parkEmpty = make('button', 'empty-action', 'park tabs');
+      parkEmpty.type = 'button';
+      parkEmpty.addEventListener('click', () => openParkPicker());
+      body.append(parkEmpty);
     } else {
       if (named.length) {
         const group = make('section', 'drawer-group');
@@ -811,6 +877,18 @@ function renderDrawer(state) {
             editingSessionId = session.id;
             setState({});
           });
+          const expanded = expandedNamed.has(session.id);
+          const expand = make('button', 'drawer-remove drawer-expand', expanded ? 'hide tabs' : 'show tabs');
+          expand.type = 'button';
+          expand.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          expand.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} tabs in named session ${session.name}`);
+          expand.title = expanded ? 'hide tabs' : `show ${n} ${n === 1 ? 'tab' : 'tabs'}`;
+          expand.addEventListener('click', () => {
+            if (expandedNamed.has(session.id)) expandedNamed.delete(session.id);
+            else expandedNamed.add(session.id);
+            drawerSig = '';
+            renderDrawer(getState());
+          });
           if (editingSessionId === session.id) {
             const input = make('input', 'drawer-rename-input');
             input.type = 'text';
@@ -836,7 +914,7 @@ function renderDrawer(state) {
               }
             });
             input.addEventListener('blur', () => finish(false));
-            row.append(input, sub, rename, slotControls, remove);
+            row.append(input, expand, sub, rename, slotControls, remove);
             renameInput = input;
           } else {
             const name = make('button', 'drawer-open', session.name);
@@ -844,22 +922,38 @@ function renderDrawer(state) {
             name.title = `Restore ${session.name}`;
             name.setAttribute('aria-label', `Restore named session ${session.name}`);
             name.addEventListener('click', () => restoreNamedSession(session.id));
-            row.append(name, sub, rename, slotControls, remove);
+            row.append(name, expand, sub, rename, slotControls, remove);
           }
           group.append(row);
+          if (expanded && n > 0) {
+            const list = make('ul', 'drawer-tabs');
+            for (const tab of session.tabs) {
+              const li = document.createElement('li');
+              li.className = 'drawer-item';
+              const tabBtn = make('button', 'drawer-open', tab.title || tab.url);
+              tabBtn.type = 'button';
+              tabBtn.title = tab.url;
+              tabBtn.setAttribute('aria-label', `Open ${tab.title || tab.url} from ${session.name}`);
+              tabBtn.addEventListener('click', () => openNamedSessionTab(session.id, tab.url));
+              li.append(tabBtn);
+              list.append(li);
+            }
+            group.append(list);
+          } else if (expanded) {
+            group.append(make('p', 'empty-line', 'no tabs in this session'));
+          }
         }
         body.append(group);
       }
 
       if (swept.length) {
         const group = make('section', 'drawer-group');
-        group.append(make('h3', 'drawer-group-title', `swept tabs (${swept.length})`));
+        group.append(make('h3', 'drawer-group-title', `cleaned up tabs (${swept.length})`));
         for (const session of swept) {
-          const n = session.tabs.length;
-          const lifecycle = drawerStatusLine('swept', session, now, reviewDays);
+          const n = Array.isArray(session.tabs) ? session.tabs.length : 0;
           const base = session.title
             ? `${session.title} \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}`
-            : `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'}`;
+            : `cleaned up \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'}`;
           const label = `${base} \u00b7 ${relativeTime(session.createdAt, now)}`;
           const expanded = expandedSwept.has(session.id);
 
@@ -869,20 +963,34 @@ function renderDrawer(state) {
           const open = make('button', 'drawer-open', label);
           open.type = 'button';
           open.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          open.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} tabs in ${base}`);
           open.addEventListener('click', () => {
             if (expandedSwept.has(session.id)) {
               expandedSwept.delete(session.id);
             } else {
               expandedSwept.add(session.id);
-              // Expanding counts as touching the session, so its review timer restarts.
-              touchReadLater('swept', session.id);
             }
             drawerSig = '';
             renderDrawer(getState());
           });
           row.append(open);
-          if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
-          appendLifecycleActions(row, 'swept', session, lifecycle.status, now);
+          const actions = make('span', 'drawer-actions');
+          const restoreAll = itemActionButton(
+            'restore',
+            'drawer-act drawer-restore-swept',
+            `Restore all tabs from ${base}`,
+            () => restoreSwept(session.id),
+            'restore all tabs'
+          );
+          const removeSwept = itemActionButton(
+            'remove',
+            'drawer-remove',
+            `Remove ${base} from saved`,
+            () => dropReadLater('swept', session.id),
+            'remove from saved'
+          );
+          actions.append(restoreAll, removeSwept);
+          row.append(actions);
           group.append(row);
 
           if (expanded && n > 0) {
@@ -924,6 +1032,40 @@ function renderDrawer(state) {
         }
         body.append(group);
       }
+
+      if (snoozedPages.length) {
+        const group = make('section', 'drawer-group');
+        group.append(make('h3', 'drawer-group-title', `snoozed (${snoozedPages.length})`));
+        for (const page of snoozedPages) {
+          const row = make('div', 'drawer-item');
+          row.dataset.itemKind = 'page';
+          row.dataset.itemId = page.id;
+          const open = make('button', 'drawer-open', page.title || page.url);
+          open.type = 'button';
+          open.title = page.url;
+          open.addEventListener('click', () => openReadLaterItem('page', page.id));
+          const sub = make('span', 'drawer-sub', `snoozed \u00b7 until ${formatWake(page.snoozedUntil, now)}`);
+          const actions = make('span', 'drawer-actions');
+          const wake = itemActionButton(
+            'wake now',
+            'drawer-act drawer-wake',
+            `Wake ${page.title || page.url} now and reset its timer`,
+            () => keepReadLater('page', page.id),
+            'wake now and reset review timer'
+          );
+          const drop = itemActionButton(
+            'drop',
+            'drawer-remove',
+            `Drop ${page.title || page.url} from read later, undo with u`,
+            () => dropReadLater('page', page.id),
+            'drop with undo'
+          );
+          actions.append(wake, drop);
+          row.append(open, sub, actions);
+          group.append(row);
+        }
+        body.append(group);
+      }
     }
   }
 
@@ -936,6 +1078,219 @@ function renderDrawer(state) {
     renameInput.focus();
     renameInput.select();
   }
+}
+
+let lastParkFocus = null;
+
+function parkHint(display, text) {
+  const span = make('span', 'park-hint');
+  span.append(keycap(display), make('span', '', text));
+  return span;
+}
+
+function renderParkFlow(state) {
+  const dialog = els.parkDialog;
+  if (!dialog) return;
+  const flow = state.parkFlow;
+  if (!flow) {
+    lastParkFocus = null;
+    if (dialog.open) dialog.close();
+    return;
+  }
+
+  // Remember focus inside the dialog before replacing content so typing in
+  // the filter or tabbing through rows keeps its place.
+  const active = document.activeElement;
+  let focusInfo = null;
+  if (dialog.contains(active)) {
+    if (active.id === 'park-filter') {
+      focusInfo = { id: 'park-filter', start: active.selectionStart, end: active.selectionEnd };
+    } else if (active.dataset && active.dataset.parkKey) {
+      focusInfo = { parkKey: active.dataset.parkKey };
+    } else if (active.dataset && active.dataset.parkAction) {
+      focusInfo = { parkAction: active.dataset.parkAction };
+    }
+  }
+  if (!dialog.open) {
+    if (flow.mode === 'confirm') focusInfo = { parkAction: 'confirm' };
+    else focusInfo = { id: 'park-filter' };
+  }
+
+  const head = make('div', 'overlay-head');
+  const title = make('h2', 'overlay-title', 'park tabs');
+  title.id = 'park-title';
+  head.append(title, make('span', 'overlay-esc', flow.mode === 'confirm' ? 'Enter confirm · esc cancel' : 'esc cancel'));
+  const body = make('div', 'overlay-body park-body');
+
+  if (flow.mode === 'picker') {
+    const filter = make('input', 'park-filter');
+    filter.id = 'park-filter';
+    filter.type = 'text';
+    filter.placeholder = 'filter tabs';
+    filter.setAttribute('aria-label', 'Filter tabs');
+    filter.value = flow.filter || '';
+    filter.addEventListener('input', () => parkSetFilter(filter.value));
+    body.append(filter);
+
+    const visible = parkFilteredTabs(flow);
+    const selected = new Set(flow.selectedIds || []);
+    const selectedCount = parkSelectedCount(flow);
+    const total = (flow.tabs || []).length;
+
+    const tools = make('div', 'park-tools');
+    tools.append(make('span', '', `${selectedCount} of ${total} selected`));
+    const toolButtons = make('span', 'park-tool-buttons');
+    const allVisibleSelected = visible.length > 0 && visible.every((t) => selected.has(t.id));
+    const selectAllBtn = make('button', 'drawer-act', allVisibleSelected ? 'clear' : 'select all');
+    selectAllBtn.type = 'button';
+    selectAllBtn.dataset.parkAction = 'toggle-all';
+    selectAllBtn.addEventListener('click', () => parkSelectAll(!allVisibleSelected));
+    toolButtons.append(selectAllBtn);
+    tools.append(toolButtons);
+    body.append(tools);
+
+    const list = make('div', 'park-list');
+    const siteOrder = [];
+    const bySite = new Map();
+    for (const tab of visible) {
+      const site = tab.site || 'other';
+      if (!bySite.has(site)) {
+        bySite.set(site, []);
+        siteOrder.push(site);
+      }
+      bySite.get(site).push(tab);
+    }
+    for (const site of siteOrder) {
+      const tabs = bySite.get(site);
+      const allSiteSelected = tabs.every((t) => selected.has(t.id));
+      const anySiteSelected = tabs.some((t) => selected.has(t.id));
+      const siteRow = make('button', 'park-row park-site');
+      siteRow.type = 'button';
+      siteRow.dataset.parkKey = `site:${site}`;
+      siteRow.setAttribute('aria-pressed', allSiteSelected ? 'true' : 'false');
+      if (!allSiteSelected && anySiteSelected) siteRow.dataset.partial = 'true';
+      siteRow.append(
+        make('span', 'park-check', allSiteSelected ? '[x]' : anySiteSelected ? '[-]' : '[ ]'),
+        make('span', 'park-row-name', `${site} (${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'})`),
+        make('span', 'park-row-meta', 'site')
+      );
+      siteRow.addEventListener('click', () => parkToggleSite(site));
+      list.append(siteRow);
+      for (const tab of tabs) {
+        const isSel = selected.has(tab.id);
+        const row = make('button', 'park-row park-tab');
+        row.type = 'button';
+        row.dataset.parkKey = `tab:${tab.id}`;
+        row.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+        row.title = tab.url || '';
+        row.append(
+          make('span', 'park-check', isSel ? '[x]' : '[ ]'),
+          make('span', 'park-row-name', tab.title || tab.url || 'untitled'),
+          make('span', 'park-row-meta', tab.site || '')
+        );
+        row.addEventListener('click', () => parkToggleTab(tab.id));
+        list.append(row);
+      }
+    }
+    if (!visible.length) list.append(make('p', 'empty-line', 'no tabs match this filter'));
+    body.append(list);
+
+    if (flow.error) body.append(make('p', 'cfg-inline-error', flow.error));
+
+    const hints = make('div', 'park-hints');
+    hints.append(parkHint('space', 'toggle'), parkHint('enter', 'preview'), parkHint('esc', 'cancel'));
+    body.append(hints);
+
+    const actions = make('div', 'park-actions');
+    const cancel = make('button', 'cfg-btn', 'cancel');
+    cancel.type = 'button';
+    cancel.dataset.parkAction = 'cancel';
+    cancel.addEventListener('click', () => cancelParkFlow());
+    const preview = make('button', 'cfg-btn is-primary', 'preview');
+    preview.type = 'button';
+    preview.dataset.parkAction = 'preview';
+    preview.disabled = selectedCount === 0;
+    preview.addEventListener('click', () => void previewParkSelection());
+    actions.append(cancel, preview);
+    body.append(actions);
+  } else {
+    const n = Array.isArray(flow.tabs) ? flow.tabs.length : 0;
+    const words = `${n} ${n === 1 ? 'tab' : 'tabs'}`;
+    let message = '';
+    if (flow.existingId) {
+      message = `Add ${words} to existing '${flow.existingName}'? Enter to confirm · Esc cancel`;
+    } else if (flow.requestedName) {
+      message = `Close and save ${words} as '${flow.name}'? Enter to confirm · Esc cancel`;
+    } else {
+      message = `Close and save ${words}? Enter to confirm · Esc cancel`;
+    }
+    body.append(make('p', 'park-message', message));
+    const details = [];
+    if (flow.existingId && flow.duplicateCount > 0) {
+      details.push(`${flow.duplicateCount} already in the session and won't be added twice.`);
+      if (flow.addCount === 0) details.push('All selected tabs are already saved there.');
+    }
+    if (flow.existingOrigin === 'save') details.push(`'${flow.existingName}' will become a parked session.`);
+    if (details.length) body.append(make('p', 'park-detail', details.join(' ')));
+    const list = make('ul', 'park-preview-list');
+    for (const tab of flow.tabs || []) {
+      const li = document.createElement('li');
+      li.textContent = `${tab.title || tab.url} — ${tab.url}`;
+      list.append(li);
+    }
+    body.append(list);
+    if (flow.error) body.append(make('p', 'cfg-inline-error', flow.error));
+    const hints = make('div', 'park-hints');
+    hints.append(parkHint('enter', 'confirm'), parkHint('esc', 'cancel'));
+    body.append(hints);
+    const actions = make('div', 'park-actions');
+    const cancel = make('button', 'cfg-btn', 'cancel');
+    cancel.type = 'button';
+    cancel.dataset.parkAction = 'cancel';
+    cancel.addEventListener('click', () => cancelParkFlow());
+    const confirm = make('button', 'cfg-btn is-primary', 'confirm');
+    confirm.type = 'button';
+    confirm.dataset.parkAction = 'confirm';
+    confirm.addEventListener('click', () => void confirmParkFlow());
+    actions.append(cancel, confirm);
+    body.append(actions);
+  }
+
+  dialog.replaceChildren(head, body);
+  if (!dialog.open) {
+    try {
+      dialog.showModal();
+    } catch {
+      // ignore if another dialog is already modal
+    }
+  }
+
+  let target = null;
+  if (focusInfo) {
+    if (focusInfo.id) target = dialog.querySelector(`#${focusInfo.id}`);
+    else if (focusInfo.parkKey) target = [...dialog.querySelectorAll('[data-park-key]')].find((el) => el.dataset.parkKey === focusInfo.parkKey) || null;
+    else if (focusInfo.parkAction) target = dialog.querySelector(`[data-park-action="${focusInfo.parkAction}"]`);
+  }
+  if (!target) {
+    target =
+      flow.mode === 'picker'
+        ? dialog.querySelector('#park-filter')
+        : dialog.querySelector('[data-park-action="confirm"]') || dialog.querySelector('[data-park-action="cancel"]');
+  }
+  if (target) {
+    target.focus();
+    if (target.id === 'park-filter' && focusInfo && focusInfo.id) {
+      const len = target.value.length;
+      const start = Math.min(Number.isInteger(focusInfo.start) ? focusInfo.start : len, len);
+      const end = Math.min(Number.isInteger(focusInfo.end) ? focusInfo.end : len, len);
+      try {
+        target.setSelectionRange(start, end);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  lastParkFocus = focusInfo;
 }
 
 let lastToastRef = null;
@@ -1007,17 +1362,33 @@ function renderHintRow(state) {
   els.hints.setAttribute('aria-hidden', visible ? 'false' : 'true');
 }
 
+function renderWelcome(state) {
+  if (els.welcomeCard) els.welcomeCard.hidden = !state.welcomeOpen;
+}
+
+function renderParkTip(state) {
+  if (!els.parkTip || !els.parkTipAction || !els.parkTipClose) return;
+  const count = Number.isFinite(state.counts?.tabs) ? state.counts.tabs : 0;
+  const visible = !state.parkTipDismissed && count >= 8 && !state.welcomeOpen;
+  els.parkTip.hidden = !visible;
+  if (visible) {
+    els.parkTipAction.textContent = `${count} tabs open \u00b7 press space p to park some`;
+    els.parkTipAction.setAttribute('aria-label', `${count} tabs open. Park some tabs, space then p.`);
+  }
+}
+
 function render(state) {
   applyUiScale(state.config?.uiScale || 'normal');
   if (state.config) applyTheme(state.config.theme, state.config.customTheme, state.firefoxTheme);
   renderHintRow(state);
+  renderWelcome(state);
   syncFirefoxTheme(state);
   const want12 = Boolean(state.config?.clock12h);
   if (want12 !== clockMode12) {
     clockMode12 = want12;
     paintClock();
   }
-  document.body.className = `state-${state.focus}${state.paletteOpen ? ' palette-open' : ''}`;
+  document.body.className = `state-${state.focus}${state.paletteOpen ? ' palette-open' : ''}${state.leaderOpen ? ' leader-open' : ''}`;
   const behindPalette = Boolean(state.paletteOpen);
   for (const el of [els.hints, els.continueSection, els.linksSection]) {
     if (el) el.inert = behindPalette;
@@ -1036,7 +1407,117 @@ function render(state) {
   renderLinks(state);
   renderFooter(state);
   renderDrawer(state);
+  renderParkTip(state);
+  renderLeader(state);
+  renderParkFlow(state);
   renderToast(state);
+}
+
+function wireWelcomeAndTip() {
+  if (els.welcomeGot) els.welcomeGot.addEventListener('click', () => dismissWelcome());
+  if (els.parkTipAction) {
+    els.parkTipAction.addEventListener('click', () => {
+      markParkTipDismissed();
+      setState({ parkTipDismissed: true });
+      void openParkPicker();
+    });
+  }
+  if (els.parkTipClose) {
+    els.parkTipClose.addEventListener('click', () => {
+      markParkTipDismissed();
+      setState({ parkTipDismissed: true });
+    });
+  }
+}
+
+function wireParkDialog() {
+  const dialog = els.parkDialog;
+  if (!dialog) return;
+  dialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    cancelParkFlow();
+  });
+  dialog.addEventListener('keydown', (event) => {
+    const flow = getState().parkFlow;
+    if (!flow) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const isInput = target && target.id === 'park-filter';
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelParkFlow();
+      return;
+    }
+    if (flow.mode === 'confirm') {
+      if (event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (target && target.dataset && target.dataset.parkAction === 'cancel') return;
+        event.preventDefault();
+        void confirmParkFlow();
+      }
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (target && target.closest && target.closest('.park-row')) return;
+      if (target && target.dataset && target.dataset.parkAction) return;
+      event.preventDefault();
+      void previewParkSelection();
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const rows = [...dialog.querySelectorAll('.park-row')];
+      if (!rows.length) return;
+      const idx = rows.indexOf(document.activeElement);
+      if (idx >= 0 || isInput) {
+        event.preventDefault();
+        const next = event.key === 'ArrowDown' ? (idx >= 0 ? Math.min(rows.length - 1, idx + 1) : 0) : idx >= 0 ? Math.max(0, idx - 1) : 0;
+        rows[next].focus();
+      }
+      return;
+    }
+    if (event.key === 'a' && !isInput && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const current = getState().parkFlow;
+      if (!current || current.mode !== 'picker') return;
+      const visible = parkFilteredTabs(current);
+      const selected = new Set(current.selectedIds || []);
+      const all = visible.length > 0 && visible.every((t) => selected.has(t.id));
+      event.preventDefault();
+      parkSelectAll(!all);
+    }
+  });
+}
+
+const LEADER_ITEMS = [
+  { key: 'c', label: 'clean up' },
+  { key: 'p', label: 'park' },
+  { key: 's', label: 'saved' },
+  { key: 't', label: 'focus' }
+];
+
+function renderLeader(state) {
+  if (!els.leaderMenu) return;
+  els.leaderMenu.hidden = !state.leaderOpen;
+}
+
+function wireLeaderMenu() {
+  const menu = els.leaderMenu;
+  if (!menu) return;
+  const frag = document.createDocumentFragment();
+  for (const item of LEADER_ITEMS) {
+    const btn = make('button', 'leader-item');
+    btn.type = 'button';
+    btn.dataset.leaderKey = item.key;
+    btn.setAttribute('aria-label', `Space ${item.key}: ${item.label}`);
+    btn.append(keycap(item.key), make('span', '', item.label));
+    btn.addEventListener('click', () => runLeaderAction(item.key));
+    frag.append(btn);
+  }
+  frag.append(make('span', 'leader-esc', 'esc cancel'));
+  menu.replaceChildren(frag);
+  document.addEventListener('pointerdown', (event) => {
+    if (!getState().leaderOpen) return;
+    if (event.target instanceof Element && event.target.closest('#leader-menu')) return;
+    setState({ leaderOpen: false });
+  });
 }
 
 export function initUI() {
@@ -1044,6 +1525,9 @@ export function initUI() {
   cacheElements();
   if (els.brandName) els.brandName.textContent = APP_NAME;
   if (els.addLink) els.addLink.addEventListener('click', () => requestAddLink());
+  wireParkDialog();
+  wireLeaderMenu();
+  wireWelcomeAndTip();
   wirePromptInteractions();
   subscribe(render);
   scheduleClock();

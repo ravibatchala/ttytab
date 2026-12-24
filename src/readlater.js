@@ -5,8 +5,8 @@
 
 import { getState, setState, showToast, subscribe } from './state.js';
 import { registerKey, setDrawerKeyHandler } from './keys.js';
-import { registerCommand } from './palette.js';
-import { getStored, setStored } from './storage.js';
+import { registerCommand, getLastHighlightedRow } from './palette.js';
+import { getStored, setStored, setStoredChecked } from './storage.js';
 import { normalizeLinkUrl } from './links.js';
 import { normalizeUrl } from './tabdebt.js';
 import { currentTabContext } from './recents.js';
@@ -17,7 +17,8 @@ import {
   setSnoozedRestorer,
   setSnoozedDismisser,
   markContinueDismissed,
-  clearContinueDismissed
+  clearContinueDismissed,
+  migrateLegacyUnnamedParks
 } from './sessions.js';
 import {
   reviewDaysFor,
@@ -95,6 +96,7 @@ async function readLaterEpoch() {
 // twice the review period into the archive and repaint Continue. Nothing is
 // deleted here; records only ever move to the archive list.
 export async function refreshReadLater(now = Date.now()) {
+  await migrateLegacyUnnamedParks();
   const reviewDays = reviewDaysFor(getState().config);
   const epoch = await readLaterEpoch();
   const stored = await getStored(['savedPages', 'swept', 'readArchive']);
@@ -273,6 +275,52 @@ export async function removeArchived(id) {
   return true;
 }
 
+export async function openArchived(id) {
+  const entry = (getState().readArchive || []).find((a) => a && a.id === id);
+  if (!entry || entry.kind !== 'page' || !entry.url) return false;
+  await openItemTab(entry.url);
+  return true;
+}
+
+export async function restoreArchived(id) {
+  const archive = getState().readArchive || [];
+  const entry = archive.find((a) => a && a.id === id);
+  if (!entry) return false;
+  const now = Date.now();
+  const nextArchive = archive.filter((a) => a && a.id !== id);
+  let savedPages = getState().savedPages || [];
+  let swept = getState().swept || [];
+  if (entry.kind === 'swept') {
+    const session = {
+      id: entry.id,
+      createdAt: entry.createdAt || entry.archivedAt || now,
+      savedAt: entry.savedAt || now,
+      lastTouchedAt: now,
+      ...(entry.title ? { title: entry.title } : {}),
+      tabs: Array.isArray(entry.tabs) ? entry.tabs : []
+    };
+    swept = [session, ...swept.filter((s) => s && s.id !== entry.id)];
+  } else {
+    const page = {
+      id: entry.id,
+      url: entry.url,
+      title: entry.title || entry.url,
+      savedAt: entry.savedAt || now,
+      lastTouchedAt: now
+    };
+    savedPages = [page, ...savedPages.filter((p) => p && p.id !== entry.id && p.url !== page.url)];
+  }
+  const ok = await setStoredChecked({ readArchive: nextArchive, savedPages, swept });
+  if (!ok) {
+    showToast("couldn't restore archived item");
+    return false;
+  }
+  setState({ readArchive: nextArchive, savedPages, swept });
+  await refreshContinue();
+  showToast(entry.kind === 'swept' ? 'restored cleaned up tabs' : 'restored to read later');
+  return true;
+}
+
 export async function addSavedPage(url, title) {
   const clean = normalizeLinkUrl(url);
   if (!clean) {
@@ -293,7 +341,11 @@ export async function addSavedPage(url, title) {
     lastTouchedAt: now
   };
   const savedPages = [page, ...(getState().savedPages || [])];
-  await setStored({ savedPages });
+  const ok = await setStoredChecked({ savedPages });
+  if (!ok) {
+    showToast("couldn't save page");
+    return null;
+  }
   setState({ savedPages });
   await refreshContinue();
   showToast('saved to read later');
@@ -317,6 +369,17 @@ export async function saveFromInput(arg) {
     // history is best effort
   }
   return addSavedPage(clean, title);
+}
+
+export async function saveHighlightedTab() {
+  const st = getState();
+  const current = st.rows && st.rows[st.selected];
+  const row = current && current.kind === 'tab' ? current : getLastHighlightedRow();
+  if (!row || row.kind !== 'tab' || !row.payload || !row.payload.url) {
+    showToast('select an open tab first');
+    return null;
+  }
+  return addSavedPage(row.payload.url, row.payload.title || '');
 }
 
 // With keepAfterOpening on (the default), opening a saved item keeps it and
@@ -360,8 +423,9 @@ export async function openReadLaterItem(kind, id) {
 
 export async function openSweptTab(sessionId, url) {
   const item = findLifecycleItem('swept', sessionId);
-  if (!item) return false;
-  return openRevealedItem('swept', sessionId, url);
+  if (!item || !url) return false;
+  await openItemTab(url);
+  return true;
 }
 
 // Continue's snoozed card: open/restore the item and settle its read-later
@@ -513,11 +577,11 @@ function onDrawerKey(key) {
 export function initReadLater() {
   registerKey({
     id: 'readlater',
-    key: 'l',
-    display: 'l',
+    key: 's',
+    display: 'space s',
     label: 'Toggle saved library',
     group: 'Saved',
-    mode: 'normal',
+    mode: 'leader',
     run: () => toggleDrawer()
   });
   registerKey({
@@ -550,7 +614,7 @@ export function initReadLater() {
   registerKey({
     id: 'cmd-read',
     display: '/read',
-    label: 'Open saved items, save a URL or show the read-later archive',
+    label: 'Open saved items, save a tab or URL, or show the read-later archive',
     group: 'Slash commands',
     mode: 'command'
   });
@@ -568,13 +632,14 @@ export function initReadLater() {
 
   registerCommand({
     name: 'read',
-    usage: '/read [url|archive]',
-    description: 'Open saved, show the read-later archive, or save a page with /read <url>',
+    usage: '/read [url|tab|archive]',
+    description: 'Open saved, save highlighted tab or a URL, or show the read-later archive',
     takesArg: true,
     run: async (arg) => {
       const a = String(arg ?? '').trim();
       if (!a) await toggleDrawer(true);
       else if (a.toLowerCase() === 'archive') await toggleDrawer(true, { mode: 'archive' });
+      else if (a.toLowerCase() === 'tab') await saveHighlightedTab();
       else await saveFromInput(a);
     }
   });

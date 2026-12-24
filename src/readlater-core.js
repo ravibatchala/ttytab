@@ -67,8 +67,6 @@ export function normalizeSweptSession(session, fallbackTime) {
         ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {})
       }))
   };
-  const snoozedUntil = finiteTime(session.snoozedUntil);
-  if (snoozedUntil) out.snoozedUntil = snoozedUntil;
   return out;
 }
 
@@ -161,16 +159,14 @@ export function partitionReadLater(savedPages = [], swept = [], options = {}) {
       keepPages.push(page);
     }
   }
+  // Cleaned-up/swept sessions are recovery records: they keep their own
+  // retention cap and never age into the read-later archive.
   const keepSwept = [];
   for (const raw of Array.isArray(swept) ? swept : []) {
     const session = normalizeSweptSession(raw, fallbackTime);
     if (!session) continue;
-    if (readLaterStatus(session, now, reviewDays).status === 'archived') {
-      const entry = normalizeArchive({ ...session, kind: 'swept', archivedAt: now }, now);
-      if (entry) added.push(entry);
-    } else {
-      keepSwept.push(session);
-    }
+    delete session.snoozedUntil;
+    keepSwept.push(session);
   }
 
   const byKey = new Map();
@@ -206,48 +202,45 @@ function records(savedPages, swept) {
   return out;
 }
 
-// Read-later weight: swept tabs plus saved pages, excluding actively snoozed
-// records and anything already archived. `due` counts records (a swept
-// session is one item) whose review timer has passed. The saved-drawer
-// footer count is summarizeSaved below (visible rows including named
-// sessions).
+// Read-later counts apply to saved pages only; cleaned-up/swept sessions are
+// recovery records and never age, become due or archive.
 export function summarizeReadLater(savedPages = [], swept = [], now = Date.now(), reviewDays = DEFAULT_REVIEW_DAYS) {
   let count = 0;
   let due = 0;
-  for (const rec of records(savedPages, swept)) {
-    if (isActivelySnoozed(rec.item, now)) continue;
-    if (rec.kind === 'page') count += 1;
-    else count += Array.isArray(rec.item.tabs) ? rec.item.tabs.length : 0;
-    if (readLaterStatus(rec.item, now, reviewDays).status === 'due') due += 1;
+  for (const page of Array.isArray(savedPages) ? savedPages : []) {
+    if (!page || typeof page !== 'object') continue;
+    if (isActivelySnoozed(page, now)) continue;
+    count += 1;
+    if (readLaterStatus(page, now, reviewDays).status === 'due') due += 1;
   }
   return { count, due };
 }
 
-// Saved-library count: every visible row (named sessions, saved pages and
-// swept sessions), excluding actively snoozed records. `due` still counts
-// read-later records (page or swept session) whose review timer has passed;
-// named sessions never age.
+// Saved-library count: every non-archived row (named sessions, saved pages
+// including snoozed ones, and cleaned-up/swept sessions). `due` counts only
+// read-later saved pages whose review timer has passed.
 export function summarizeSaved(savedPages = [], swept = [], namedSessions = [], now = Date.now(), reviewDays = DEFAULT_REVIEW_DAYS) {
   const pages = (Array.isArray(savedPages) ? savedPages : []).filter(
-    (page) => page && typeof page === 'object' && !isActivelySnoozed(page, now)
+    (page) => page && typeof page === 'object'
   ).length;
   const sweptCount = (Array.isArray(swept) ? swept : []).filter(
-    (session) => session && typeof session === 'object' && !isActivelySnoozed(session, now)
+    (session) => session && typeof session === 'object'
   ).length;
   const sessions = (Array.isArray(namedSessions) ? namedSessions : []).filter(
     (session) => session && typeof session === 'object'
   ).length;
-  const readLater = pages + sweptCount;
   const { due } = summarizeReadLater(savedPages, swept, now, reviewDays);
-  return { count: sessions + readLater, sessions, readLater, pages, swept: sweptCount, due };
+  return { count: sessions + pages + sweptCount, sessions, readLater: pages, pages, swept: sweptCount, due };
 }
 
 export function dueReadLaterItems(savedPages = [], swept = [], now = Date.now(), reviewDays = DEFAULT_REVIEW_DAYS) {
-  return records(savedPages, swept).filter(
-    (rec) =>
-      !isActivelySnoozed(rec.item, now) &&
-      readLaterStatus(rec.item, now, reviewDays).status === 'due'
-  );
+  const out = [];
+  for (const page of Array.isArray(savedPages) ? savedPages : []) {
+    if (!page || typeof page !== 'object') continue;
+    if (isActivelySnoozed(page, now)) continue;
+    if (readLaterStatus(page, now, reviewDays).status === 'due') out.push({ kind: 'page', id: page.id, item: page });
+  }
+  return out;
 }
 
 // --- pure list transforms ---------------------------------------------------

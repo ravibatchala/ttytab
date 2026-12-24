@@ -160,7 +160,7 @@ export function duplicateGroups(tabs, { scope = 'window', windowId = null } = {}
   for (const t of tabs) {
     if (!t || isNewTabPage(t) || !isHttpUrl(t.url)) continue;
     if (!inScope(t, { scope, windowId })) continue;
-    const key = normalizeUrl(t.url);
+    const key = typeof t.url === 'string' ? t.url : '';
     if (!key) continue;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(t);
@@ -309,7 +309,7 @@ export async function sweepStale() {
   }
 
   armUndo({
-    label: `swept ${stale.length} ${stale.length === 1 ? 'tab' : 'tabs'}`,
+    label: `Cleaned up ${stale.length} ${stale.length === 1 ? 'tab' : 'tabs'}. Press u to undo.`,
     undoFn: async () => {
       await recreateTabs(record.tabs, { windowId: ctx.windowId });
       const stored = await getStored('swept');
@@ -351,7 +351,7 @@ export async function closeDuplicates() {
   }
 
   armUndo({
-    label: `closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}`,
+    label: `Closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}. Press u to undo.`,
     undoFn: async () => {
       await recreateTabs(closedTabs, { windowId: ctx.windowId });
       await refreshCounts();
@@ -396,25 +396,26 @@ export async function discardStale() {
     showToast('nothing to unload');
     return 0;
   }
-  showToast(`unloaded ${unloaded} ${unloaded === 1 ? 'tab' : 'tabs'}`);
+  showToast(`Unloaded ${unloaded} ${unloaded === 1 ? 'tab' : 'tabs'}.`);
   await refreshCounts();
   return unloaded;
 }
 
 export function initTabDebtKeys() {
   registerKey({
-    id: 'sweep',
-    key: 's',
-    display: 's',
-    label: 'Sweep stale tabs',
+    id: 'cleanup',
+    key: 'c',
+    display: 'space c',
+    label: 'Clean up stale tabs',
     group: 'Tabs',
-    mode: 'normal',
+    mode: 'leader',
     run: () => sweepStale()
   });
   registerCommand({
-    name: 'sweep',
-    usage: '/sweep',
-    description: 'Close stale tabs into a reversible session',
+    name: 'cleanup',
+    aliases: ['sweep'],
+    usage: '/cleanup',
+    description: 'Clean up stale tabs into a reversible session',
     run: () => sweepStale()
   });
   registerCommand({
@@ -430,9 +431,9 @@ export function initTabDebtKeys() {
     run: () => discardStale()
   });
   registerKey({
-    id: 'cmd-sweep',
-    display: '/sweep',
-    label: 'Sweep stale tabs into a reversible session',
+    id: 'cmd-cleanup',
+    display: '/cleanup',
+    label: 'Clean up stale tabs into a reversible session',
     group: 'Slash commands',
     mode: 'command'
   });

@@ -50,6 +50,43 @@ export function dismissHint() {
   }
 }
 
+const WELCOME_KEY = 'newtab.welcome.v1';
+const PARK_TIP_KEY = 'newtab.tip.park.v1';
+
+export function readWelcomeSeen() {
+  try {
+    return localStorage.getItem(WELCOME_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markWelcomeSeen() {
+  try {
+    localStorage.setItem(WELCOME_KEY, '1');
+  } catch {
+    // ignore
+  }
+  void setStored({ welcomeSeen: true });
+}
+
+export function readParkTipDismissed() {
+  try {
+    return localStorage.getItem(PARK_TIP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markParkTipDismissed() {
+  try {
+    localStorage.setItem(PARK_TIP_KEY, '1');
+  } catch {
+    // ignore
+  }
+  void setStored({ parkTipDismissed: true });
+}
+
 export function readHintState() {
   try {
     const raw = JSON.parse(localStorage.getItem(HINT_STATE_KEY) || 'null');
@@ -160,5 +197,21 @@ export async function setStored(values) {
     await browser.storage.local.set(mapped);
   } catch {
     // Quota errors are surfaced by the caller when it matters.
+  }
+}
+
+// Strict variant for actions that must not close tabs unless the write
+// succeeded. Returns true only when browser.storage.local.set resolved.
+export async function setStoredChecked(values) {
+  try {
+    const incognito = await storageContext();
+    const mapped = {};
+    for (const [key, value] of Object.entries(values || {})) {
+      mapped[storedKey(key, incognito)] = value;
+    }
+    await browser.storage.local.set(mapped);
+    return true;
+  } catch {
+    return false;
   }
 }

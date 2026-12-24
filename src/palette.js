@@ -30,7 +30,7 @@ import {
   tabAudioTag
 } from './recents.js';
 
-export const PALETTE_FOOTER = '\u2191\u2193 select \u00b7 \u23ce open \u00b7 esc back to normal';
+export const PALETTE_FOOTER = '\u2191\u2193 select \u00b7 \u23ce open \u00b7 esc leave typing';
 
 const MAX_ROWS = 8;
 
@@ -198,12 +198,6 @@ const commands = [
     build: (arg, src, now) => audioRows(src.tabs, src.currentId, now)
   },
   {
-    name: 'mute',
-    usage: '/mute',
-    description: 'List audible or muted tabs; Enter toggles mute',
-    build: (arg, src, now) => muteRows(src.tabs, src.currentId, now)
-  },
-  {
     name: 'copy',
     usage: '/copy [all]',
     description: 'Copy the highlighted row or all window tabs as Markdown links',
@@ -220,6 +214,11 @@ export function registerCommand(cmd) {
   const i = commands.findIndex((c) => c.name === name);
   if (i >= 0) commands[i] = entry;
   else commands.push(entry);
+}
+
+function findCommand(name) {
+  const key = String(name ?? '').toLowerCase();
+  return commands.find((c) => c.name === key || (Array.isArray(c.aliases) && c.aliases.includes(key))) || null;
 }
 
 export function getCommands() {
@@ -319,7 +318,7 @@ function buildSlashRows(raw, src, now) {
     return commandListRows('', now, src).map((e) => e.row).filter(Boolean);
   }
 
-  const exact = commands.find((c) => c.name === name);
+  const exact = findCommand(name);
   if (exact && hasArg) {
     if (exact.scoped) {
       if (!arg) {
@@ -804,7 +803,7 @@ async function copyResult(value) {
 }
 
 export async function runCommand(name, arg = '') {
-  const cmd = commands.find((c) => c.name === name);
+  const cmd = findCommand(name);
   if (!cmd || typeof cmd.run !== 'function') return;
   dismissHintRow();
   if (!getState().hintDismissed) setState({ hintDismissed: true });
@@ -931,13 +930,6 @@ export async function initPalette() {
     id: 'cmd-audio',
     display: '/audio',
     label: 'List audible or muted tabs',
-    group: 'Slash commands',
-    mode: 'command'
-  });
-  registerKey({
-    id: 'cmd-mute',
-    display: '/mute',
-    label: 'List audible or muted tabs; Enter toggles mute',
     group: 'Slash commands',
     mode: 'command'
   });

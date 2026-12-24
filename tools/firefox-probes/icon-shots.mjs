@@ -2,7 +2,7 @@ import { Builder } from 'selenium-webdriver';
 import firefox from 'selenium-webdriver/firefox.js';
 import fs from 'node:fs';
 const ZIP = 'web-ext-artifacts/ttytab-3.0.0.zip';
-const DOCS = process.env.ICON_OUT || 'tools/firefox-probes/icon-test';
+const DOCS = process.env.ICON_OUT || 'docs';
 const out = {};
 const options = new firefox.Options();
 options.setBinary('/Applications/Firefox.app/Contents/MacOS/firefox');
@@ -76,6 +76,8 @@ try {
     await driver.sleep(1600);
     await selectTabByUrl('/newtab/newtab.html');
     await driver.sleep(700);
+    await driver.executeScript(`const b = document.getElementById('welcome-got'); if (b && !document.getElementById('welcome-card').hidden) b.click(); document.body.click(); return true;`).catch(() => {});
+    await driver.sleep(250);
     out[`tabstrip_${mode}`] = await chromeShot(`icon-${mode}-tabstrip.png`);
     // Vertical tabs sidebar
     const side = await chromeRun(`

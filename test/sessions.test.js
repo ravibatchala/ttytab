@@ -60,7 +60,7 @@ test('swept sessions are pruned by age and cap', () => {
   );
   assert.equal(stamped[0].savedAt, now - 2000);
   assert.equal(stamped[0].lastTouchedAt, now - 1500);
-  assert.equal(stamped[0].snoozedUntil, now + D);
+  assert.equal('snoozedUntil' in stamped[0], false);
   const parked = pruneSwept(
     [{ id: 'p', createdAt: now - 1000, title: 'parked · 2026-12-20 10:00', tabs: [{ url: 'https://p.example' }] }],
     now,
@@ -150,8 +150,8 @@ test('swept sessions merge by time and use the swept label', () => {
   assert.equal(slots.length, 2);
   assert.equal(slots[0].kind, 'closed');
   assert.equal(slots[1].kind, 'swept');
-  assert.equal(slots[1].title, 'swept \u00b7 6 stale tabs');
-  assert.equal(slots[1].minor, 'swept \u00b7 6 stale tabs \u00b7 yesterday');
+  assert.equal(slots[1].title, 'cleaned up \u00b7 6 stale tabs');
+  assert.equal(slots[1].minor, 'cleaned up \u00b7 6 stale tabs \u00b7 yesterday');
   assert.equal(slots[1].action, 'restore');
 });
 
@@ -212,7 +212,7 @@ test('empty input gives no slots', () => {
   assert.deepEqual(buildContinue([], [], now), []);
 });
 
-test('snoozed read-later items surface in continue only once their snooze is due', () => {
+test('snoozed read-later pages surface in continue when due; swept recovery ignores snooze fields', () => {
   const dueUntil = now - 60000;
   const future = now + 2 * 86400000;
   const res = buildContinue([], [], now, 3, {
@@ -240,20 +240,11 @@ test('snoozed read-later items surface in continue only once their snooze is due
     ],
     now,
     4,
-    {
-      savedPages: [
-        { id: 'p-snoozed', url: 'https://snoozed.example', title: 'Snoozed page', snoozedUntil: dueUntil },
-        { id: 'p-future', url: 'https://future.example', title: 'Future page', snoozedUntil: future }
-      ]
-    }
+    { savedPages: [{ id: 'p-future', url: 'https://future.example', title: 'Future page', snoozedUntil: future }] }
   );
-  assert.deepEqual(sweep.map((s) => s.kind).sort(), ['snoozed', 'snoozed', 'swept']);
-  const sweptCard = sweep.find((s) => s.kind === 'snoozed' && s.sourceKind === 'swept');
-  assert.equal(sweptCard.id, 's-snoozed');
-  assert.equal(sweptCard.title, 'snoozed \u00b7 1 stale tab');
-  assert.equal(sweptCard.action, 'restore');
-  assert.equal(sweep.find((s) => s.kind === 'swept').id, 's-plain');
-  assert.ok(!sweep.some((s) => s.id === 's-future' || s.id === 'p-future'));
+  assert.deepEqual(sweep.map((s) => s.kind).sort(), ['swept', 'swept', 'swept']);
+  assert.deepEqual(sweep.map((s) => s.id).sort(), ['s-future', 's-plain', 's-snoozed']);
+  assert.ok(!sweep.some((s) => s.kind === 'snoozed'));
 });
 
 test('named sessions pin to fixed Continue slots 1, 2 or 3 and replace the previous owner', () => {
@@ -371,15 +362,26 @@ test('parking and sweeping suppress the recently closed tabs they created', () =
 
 test('own-closed markers suppress duplicate/undo tabs but not later manual closes', () => {
   const at = now - 2000;
-  const ownClosed = [{ at, urls: ['https://dup.example/page'] }];
+  const ownClosed = [{ at, urls: ['https://dup.example/page?utm_source=x'] }];
   const recent = [
     { lastModified: at + 2, tab: { sessionId: 'dup', title: 'Dupe tab', url: 'https://dup.example/page?utm_source=x' } },
     { lastModified: at + 60000, tab: { sessionId: 'manual', title: 'Manual later', url: 'https://dup.example/page' } },
     { lastModified: at + 120000, tab: { sessionId: 'manual-later', title: 'Manual much later', url: 'https://dup.example/page' } }
   ];
   const slots = buildContinue(recent, [], now, 3, { ownClosed });
-  assert.deepEqual(slots.map((s) => s.sessionId), ['manual-later', 'manual']);
+  // Exact duplicate URL keeps only the most recently closed manual entry.
+  assert.deepEqual(slots.map((s) => s.sessionId), ['manual-later']);
   assert.ok(!slots.some((s) => s.title === 'Dupe tab'));
+  // Own-close markers match exact raw URLs; a different query is not hidden.
+  const exact = buildContinue(
+    [{ lastModified: at + 2, tab: { sessionId: 'other-hash', title: 'Other', url: 'https://dup.example/page#/other' } }],
+    [],
+    now,
+    3,
+    { ownClosed }
+  );
+  assert.equal(exact.length, 1);
+  assert.equal(exact[0].sessionId, 'other-hash');
   // Marker only covers the close-time window around its own timestamp.
   const old = buildContinue(
     [{ lastModified: at + 100, tab: { sessionId: 'old', title: 'Old', url: 'https://dup.example/page' } }],
@@ -399,21 +401,21 @@ test('continue slots carry a source tag for parked, swept, snoozed and closed ro
   const slots = buildContinue(closed, swept, now, 3, { namedSessions: [parked] });
   assert.equal(slots.length, 3);
   assert.equal(slots[0].tag, 'parked');
-  assert.equal(slots[1].tag, 'swept');
+  assert.equal(slots[1].tag, 'cleaned');
   assert.equal(slots[2].tag, 'closed');
   // A pinned saved session reserves slot 1 and carries the 'saved' tag.
   const saved = { ...makeNamedSession({ name: 'save', origin: 'save', now: now - 500, tabs: [{ url: 'https://s.example', title: 'S' }] }), id: 's', pinnedSlot: 1 };
   const pinned = buildContinue(closed, swept, now, 3, { namedSessions: [parked, saved] });
   assert.equal(pinned[0].tag, 'saved');
   assert.equal(pinned[0].pinnedSlot, 1);
-  // A due snoozed swept session wakes with the 'snoozed' tag.
-  const snoozed = [{ id: 'z', createdAt: now - 9000, snoozedUntil: now - 1000, tabs: [{ url: 'https://z.example', title: 'Z' }] }];
-  const woke = buildContinue([], snoozed, now, 3, {});
+  // A due snoozed read-later page wakes with the 'snoozed' tag.
+  const snoozed = [{ id: 'z', title: 'Z page', url: 'https://z.example', snoozedUntil: now - 1000 }];
+  const woke = buildContinue([], [], now, 3, { savedPages: snoozed });
   assert.equal(woke[0].tag, 'snoozed');
-  // Singular wording for a one-tab swept session.
+  // Singular wording for a one-tab cleaned-up session.
   const one = buildContinue([], [{ id: 'one', createdAt: now - 1000, tabs: [{ url: 'https://one.example', title: 'One' }] }], now, 3, {});
-  assert.equal(one[0].title, 'swept \u00b7 1 stale tab');
-  assert.match(one[0].meta, /^1 stale tab \u00b7 swept /);
+  assert.equal(one[0].title, 'cleaned up \u00b7 1 stale tab');
+  assert.match(one[0].meta, /^1 stale tab \u00b7 cleaned up /);
 });
 
 test('reopened unpinned parked sessions leave Continue but stay saved; pinned stays', () => {
@@ -455,12 +457,12 @@ test('dismissed Continue keys hide closed, swept and named rows without touching
   ];
   assert.deepEqual(buildContinue([recent[0]], swept, now, 3, { namedSessions: named, dismissed }), []);
 
-  // Closed single tabs and snoozed swept reminders honor the same keys.
+  // Closed single tabs honor the same key; swept recovery rows ignore stale snooze fields.
   const tabOnly = buildContinue([recent[1]], [], now, 3, { dismissed: [{ key: 'closed:tab-1', at: now }] });
   assert.deepEqual(tabOnly, []);
   const snoozedSwept = [{ ...swept[0], snoozedUntil: now - 1, lastTouchedAt: now - 20 * D }];
   const woke = buildContinue([], snoozedSwept, now, 3, {});
-  assert.equal(woke[0].kind, 'snoozed');
+  assert.equal(woke[0].kind, 'swept');
   assert.deepEqual(buildContinue([], snoozedSwept, now, 3, { dismissed: [{ key: 'swept:sw', at: now }] }), []);
 });
 
@@ -475,4 +477,76 @@ test('dismissed markers prune by age and keep newest unique keys up to 100', () 
   assert.equal(capped.length, 100);
   assert.equal(capped[0].key, 'closed:k0');
   assert.equal(capped[99].key, 'closed:k99');
+});
+
+test('Continue filters recent closed entries by URL, exact open/duplicate matching and culls windows', () => {
+  const recent = [
+    {
+      lastModified: now - 1000,
+      window: {
+        sessionId: 'mixed',
+        tabs: [
+          { url: 'https://example.com/a', title: 'A' },
+          { url: 'about:debugging', title: 'Debugging' },
+          { url: 'https://example.com/a', title: 'A duplicate' },
+          { url: 'https://accounts.google.com/ServiceLogin', title: 'Sign in' },
+          { url: 'https://example.com/#/inbox', title: 'Inbox' }
+        ]
+      }
+    },
+    {
+      lastModified: now - 5000,
+      tab: { sessionId: 'single-open', url: 'https://example.com/open', title: 'Already open' }
+    },
+    {
+      lastModified: now - 6000,
+      tab: { sessionId: 'single-dup-new', url: 'https://example.com/dup', title: 'Dup newer' }
+    },
+    {
+      lastModified: now - 7000,
+      tab: { sessionId: 'single-dup-old', url: 'https://example.com/dup', title: 'Dup older' }
+    },
+    {
+      lastModified: now - 8000,
+      window: {
+        sessionId: 'all-hidden',
+        tabs: [
+          { url: 'about:processes', title: 'Processes' },
+          { url: 'https://example.com/login', title: 'Login' },
+          { url: 'https://www.google.com/search?q=tabs', title: 'Search' }
+        ]
+      }
+    }
+  ];
+  const slots = buildContinue(recent, [], now, 3, { openUrls: ['https://example.com/open'], showSingleClosedTabs: true });
+  const mixed = slots.find((s) => s.sessionId === 'mixed');
+  assert.ok(mixed);
+  assert.equal(mixed.title, 'A + 1 more');
+  assert.equal(mixed.meta, '2 tabs · just now');
+  assert.equal(mixed.manualRestore, true);
+  assert.deepEqual(mixed.tabs.map((t) => t.url), ['https://example.com/a', 'https://example.com/#/inbox']);
+  assert.equal(slots.some((s) => s.sessionId === 'all-hidden'), false);
+  assert.equal(slots.some((s) => s.sessionId === 'single-open'), false);
+  assert.equal(slots.filter((s) => s.sessionId.startsWith('single-dup')).length, 1);
+  assert.equal(slots.find((s) => s.sessionId.startsWith('single-dup')).title, 'Dup newer');
+
+  // Default hides single closed tabs but keeps closed windows.
+  const defaults = buildContinue(recent, [], now, 3, { openUrls: ['https://example.com/open'], showSingleClosedTabs: false });
+  assert.equal(defaults.some((s) => s.kind === 'closed' && s.sessionId === 'mixed'), true);
+  assert.equal(defaults.some((s) => s.sessionId.startsWith('single-dup')), false);
+
+  // Exact URL matching keeps hash-routed pages distinct from open/duplicate tabs.
+  const hashRecent = [
+    { lastModified: now - 1000, tab: { sessionId: 'hash-a', url: 'https://app.example/#/a', title: 'A' } },
+    { lastModified: now - 2000, tab: { sessionId: 'hash-b', url: 'https://app.example/#/b', title: 'B' } }
+  ];
+  const hashSlots = buildContinue(hashRecent, [], now, 3, { openUrls: ['https://app.example/#/a'], showSingleClosedTabs: true });
+  assert.deepEqual(hashSlots.map((s) => s.sessionId), ['hash-b']);
+});
+
+test('Continue never filters deliberately saved swept or named sessions', () => {
+  const savedSwept = [{ id: 'sw', createdAt: now - 2000, tabs: [{ url: 'about:debugging', title: 'Debugging' }, { url: 'https://accounts.google.com/ServiceLogin', title: 'Sign in' }] }];
+  const savedNamed = [{ ...makeNamedSession({ name: 'saved', origin: 'save', now: now - 1000, tabs: [{ url: 'about:processes', title: 'Processes' }] }), id: 'n1', pinnedSlot: 1 }];
+  const slots = buildContinue([], savedSwept, now, 3, { namedSessions: savedNamed });
+  assert.deepEqual(slots.map((s) => s.kind).sort(), ['named', 'swept']);
 });

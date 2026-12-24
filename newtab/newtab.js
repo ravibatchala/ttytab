@@ -8,7 +8,7 @@ import { initTabDebt } from '../src/tabdebt.js';
 import { initLinks } from '../src/links.js';
 import { initReadLater } from '../src/readlater.js';
 import { initUndo } from '../src/undo.js';
-import { readCache, readHintDismissed, recordHintOpen } from '../src/storage.js';
+import { readCache, readHintDismissed, recordHintOpen, readWelcomeSeen, readParkTipDismissed } from '../src/storage.js';
 import { setState } from '../src/state.js';
 import { normalizeThemeChoice, TOKEN_KEYS, isHexColor } from '../src/themes.js';
 import { readCacheEntries, recentRows } from '../src/recents.js';
@@ -106,6 +106,8 @@ const hintState = recordHintOpen();
 seed.hintOpens = hintState.opens;
 seed.hintDismissed = hintState.dismissed;
 if (readHintDismissed()) seed.firstRunHint = false;
+if (!readWelcomeSeen()) seed.welcomeOpen = true;
+if (readParkTipDismissed()) seed.parkTipDismissed = true;
 if (Object.keys(seed).length) setState(seed);
 
 // initUI paints the seed synchronously; the async modules below hydrate from

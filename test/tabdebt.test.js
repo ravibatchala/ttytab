@@ -42,17 +42,20 @@ test('stale excludes active, pinned, audible and new tab pages', () => {
   assert.deepEqual(allWindows.map((t) => t.id), [1, 7]);
 });
 
-test('duplicate groups use normalised URLs and respect scope', () => {
+test('duplicate groups use exact URLs (hash preserved) and respect scope', () => {
   const tabs = [
-    { id: 1, url: 'https://example.com/a?utm_source=x', lastAccessed: 10, windowId: 1 },
-    { id: 2, url: 'https://example.com/a/#x', lastAccessed: 20, windowId: 1 },
+    { id: 1, url: 'https://example.com/a', lastAccessed: 10, windowId: 1 },
+    { id: 2, url: 'https://example.com/a', lastAccessed: 20, windowId: 1 },
     { id: 3, url: 'https://example.com/b', lastAccessed: 5, windowId: 1 },
-    { id: 4, url: 'https://example.com/a', lastAccessed: 30, windowId: 2 }
+    { id: 4, url: 'https://example.com/a#x', lastAccessed: 30, windowId: 2 },
+    { id: 5, url: 'https://example.com/a', lastAccessed: 40, windowId: 2 }
   ];
   const groups = duplicateGroups(tabs, { scope: 'window', windowId: 1 });
   assert.equal(groups.length, 1);
   assert.deepEqual(groups[0].map((t) => t.id).sort(), [1, 2]);
-  assert.equal(duplicateGroups(tabs, { scope: 'all' })[0].length, 3);
+  const all = duplicateGroups(tabs, { scope: 'all' });
+  assert.equal(all.length, 1);
+  assert.deepEqual(all[0].map((t) => t.id).sort(), [1, 2, 5]);
 });
 
 test('pickDuplicateClose keeps pinned first, then most recently accessed', () => {
@@ -80,8 +83,8 @@ test('pickDuplicateClose keeps pinned first, then most recently accessed', () =>
 test('counts excludes the new tab page and totals dupe extras', () => {
   const tabs = [
     { id: 1, url: 'https://a.example/', windowId: 1, lastAccessed: now - 5 * DAY },
-    { id: 2, url: 'https://a.example/#x', windowId: 1, lastAccessed: now - 5 * DAY },
-    { id: 3, url: 'https://a.example/?utm_campaign=z', windowId: 1, lastAccessed: now - 1000 },
+    { id: 2, url: 'https://a.example/', windowId: 1, lastAccessed: now - 5 * DAY },
+    { id: 3, url: 'https://a.example/', windowId: 1, lastAccessed: now - 1000 },
     { id: 4, url: 'https://b.example/', windowId: 1, lastAccessed: now - 1000 },
     { id: 5, url: 'moz-extension://id/newtab/newtab.html', windowId: 1, lastAccessed: now - 5 * DAY },
     { id: 6, url: 'https://c.example/', windowId: 2, lastAccessed: now - 5 * DAY }

@@ -46,10 +46,16 @@
         <button type="button" class="hint" data-fill="/hist ">/hist</button>
         <button type="button" class="hint" data-fill="/bm ">/bm</button>
         <button type="button" class="hint" data-fill="/read">/read</button>
-        <button type="button" class="hint" data-fill="/sweep">/sweep</button>
-        <button type="button" class="hint" data-fill="/park ">/park</button>
+        <button type="button" class="hint" data-fill="/cleanup">/cleanup</button>
         <button type="button" class="hint" data-fill="/copy">/copy</button>
       </nav>
+    </section>
+
+    <section class="welcome-card" id="welcome-card" aria-label="Welcome to ttytab" hidden>
+      <div class="welcome-line"><kbd class="keycap">esc</kbd><span>leave the address bar</span></div>
+      <div class="welcome-line"><kbd class="keycap">/park &lt;name&gt;</kbd><span>close tabs into a saved session</span></div>
+      <div class="welcome-line"><kbd class="keycap">u</kbd><span>undo the last action</span></div>
+      <button type="button" class="cfg-btn welcome-got" id="welcome-got">got it</button>
     </section>
 
     <section class="continue" aria-labelledby="continue-label">
@@ -59,6 +65,10 @@
       </div>
       <div class="continue-body" id="continue-body"></div>
       <p class="helper" id="continue-helper" hidden>press 1&ndash;3 to reopen <span class="sep">&middot;</span> <b>/park &lt;name&gt;</b> closes tabs into a session <span class="sep">&middot;</span> <b>u</b> undo</p>
+      <div class="park-tip" id="park-tip" hidden>
+        <button type="button" class="park-tip-action" id="park-tip-action"></button>
+        <button type="button" class="park-tip-close" id="park-tip-close" aria-label="Dismiss park tip">&times;</button>
+      </div>
     </section>
 
     <section class="links" aria-labelledby="links-label">
@@ -81,6 +91,8 @@
   </div>
 </div>
 
+<div class="leader-menu" id="leader-menu" role="status" aria-live="polite" hidden></div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <dialog class="overlay" id="config-dialog" aria-labelledby="config-title">
@@ -98,5 +110,7 @@
   </div>
   <div class="overlay-body" id="keys-body"></div>
 </dialog>
+
+<dialog class="overlay park-overlay" id="park-dialog" aria-labelledby="park-title"></dialog>
 </body>
 </html>

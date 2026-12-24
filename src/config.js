@@ -2,7 +2,7 @@
 // the raw JSON editor.
 
 import { getState, setState, showToast } from './state.js';
-import { getStored, setStored, writeCache, clearCache, allDataStorageKeys } from './storage.js';
+import { getStored, setStored, setStoredChecked, writeCache, clearCache, allDataStorageKeys } from './storage.js';
 import { registerKey } from './keys.js';
 import { registerCommand, refresh as refreshPalette, getLastHighlightedRow } from './palette.js';
 import { DEFAULT_BANGS, validateBangsList } from './parse.js';
@@ -15,20 +15,15 @@ import {
   setAddLinkHandler
 } from './links.js';
 import { refreshCounts } from './tabdebt.js';
-import { refreshContinue, removeNamedSession } from './sessions.js';
+import { refreshContinue, removeNamedSession, MAX_NAMED_SESSIONS } from './sessions.js';
+import { currentTabContext } from './recents.js';
 import {
-  syncFromConfig,
-  initSync,
-  enableSync,
-  disableSync,
-  chooseUpload,
-  chooseUseSynced,
-  clearSyncedCopy,
-  setSyncApplier,
-  setSyncNotify,
-  getSyncState,
-  listenForSyncChanges
-} from './sync.js';
+  SAVED_BACKUP_MAX_BYTES,
+  buildSavedBackup,
+  validateSavedBackup,
+  mergeSavedBackup
+} from './backup.js';
+
 import {
   THEMES,
   THEME_CHOICES,
@@ -48,6 +43,7 @@ export function applyKeepAfterOpeningDefault(config, migrated = false) {
 }
 
 const KEEP_AFTER_OPEN_MIGRATION_KEY = 'ttytab.keepAfterOpening.defaultAppliedV3';
+let savedErrors = [];
 
 export function defaultConfig() {
   return {
@@ -63,16 +59,16 @@ export function defaultConfig() {
     recentTabCount: 5,
     readLaterReviewDays: 14,
     keepAfterOpening: true,
+    showSingleClosedTabs: false,
     links: DEFAULT_LINKS.map((l) => ({ ...l })),
     bangs: DEFAULT_BANGS.map((b) => ({ ...b })),
     bangsEnabled: true,
     showHints: 'auto',
-    uiScale: 'normal',
-    syncSettings: false
+    uiScale: 'normal'
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'links', 'bangs', 'bangsEnabled', 'showHints', 'uiScale', 'syncSettings'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'showSingleClosedTabs', 'links', 'bangs', 'bangsEnabled', 'showHints', 'showSingleClosedTabs', 'uiScale'];
 const MAX_LINKS = 30;
 
 function isPlainObject(v) {
@@ -152,10 +148,10 @@ export function validateConfig(raw) {
     errors.push('readLaterReviewDays: must be 0 (off) or a whole number from 3 to 90');
   }
   if (typeof raw.keepAfterOpening !== 'boolean') errors.push('keepAfterOpening: must be true or false');
+  if (typeof raw.showSingleClosedTabs !== 'boolean') errors.push('showSingleClosedTabs: must be true or false');
   if (typeof raw.bangsEnabled !== 'boolean') errors.push('bangsEnabled: must be true or false');
   if (!['auto', 'always', 'never'].includes(raw.showHints)) errors.push('showHints: must be auto, always or never');
   if (!['compact', 'normal', 'wide'].includes(raw.uiScale)) errors.push('uiScale: must be compact, normal or wide');
-  if (typeof raw.syncSettings !== 'boolean') errors.push('syncSettings: must be true or false');
   const bangs = validateBangsList(raw.bangs, errors);
 
   const links = validateLinksList(raw.links, errors);
@@ -178,12 +174,12 @@ export function validateConfig(raw) {
       recentTabCount: raw.recentTabCount,
       readLaterReviewDays: raw.readLaterReviewDays,
       keepAfterOpening: raw.keepAfterOpening,
+      showSingleClosedTabs: raw.showSingleClosedTabs,
       links,
       bangs,
       bangsEnabled: raw.bangsEnabled,
       showHints: raw.showHints,
-      uiScale: raw.uiScale,
-      syncSettings: raw.syncSettings
+      uiScale: raw.uiScale
     }
   };
 }
@@ -238,7 +234,6 @@ export function applyConfig(config) {
   refreshCounts();
   refreshContinue();
   refreshPalette();
-  void syncFromConfig(config);
 }
 
 export function updateConfig(mutator) {
@@ -582,7 +577,7 @@ function buildLinksSection(cfg) {
   const hint = make(
     'p',
     'cfg-hint',
-    'single letter a-z or digit 0, 4-9 per link \u00b7 reserved: s l t u , ? / 1 2 3 \u00b7 \u25cf marks a link with a matching tab open \u00b7 shift opens without jumping \u00b7 middle-click opens in the background'
+    'single letter a-z or digit 0, 4-9 per link \u00b7 reserved: u , ? / 1 2 3 esc \u00b7 plain keys open links; space then c/p/s/t are page actions \u00b7 \u25cf marks a link with a matching tab open \u00b7 shift opens without jumping \u00b7 middle-click opens in the background'
   );
   children.push(hint);
 
@@ -902,12 +897,21 @@ function buildTabsSection(cfg) {
     String(cfg.keepAfterOpening),
     (v) => updateConfig((c) => { c.keepAfterOpening = v === 'true'; })
   );
+  const singleClosed = selectControl(
+    [
+      { value: 'false', label: 'hide' },
+      { value: 'true', label: 'show in Continue' }
+    ],
+    String(Boolean(cfg.showSingleClosedTabs)),
+    (v) => updateConfig((c) => { c.showSingleClosedTabs = v === 'true'; })
+  );
   return section('Tabs', [
     row('stale after (days)', stale),
     row('scope', scope),
-    row('swept session cap', cap),
-    row('swept retention (days)', retention),
+    row('cleanup cap', cap),
+    row('cleanup retention (days)', retention),
     row('recent tabs on empty prompt', recent, '3 to 8; newest first, current window ahead of the rest'),
+    row('single closed tabs', singleClosed, 'closed windows, parked sessions and swept sessions always show; single closed tabs are hidden by default'),
     row('read later review (days)', review, 'due after this many days; archived after twice as many; 0 turns review off (3 to 90)'),
     row('after opening a saved item', keepOnOpen, 'keepAfterOpening: true keeps it and resets its timer; false removes it on open (no undo)')
   ]);
@@ -923,74 +927,6 @@ export function triggerDownload(filename, text, type = 'application/json') {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function handleSyncToggle(on) {
-  if (!on) {
-    updateConfig((c) => { c.syncSettings = false; });
-    disableSync();
-    renderConfig();
-    return;
-  }
-  if (!updateConfig((c) => { c.syncSettings = true; })) {
-    renderConfig();
-    return;
-  }
-  await enableSync(getState().config);
-  renderConfig();
-}
-
-function buildSyncRows(children) {
-  const cfg = getState().config || {};
-  const syncRow = make('div', 'cfg-row');
-  syncRow.append(make('span', 'cfg-label', 'sync settings'));
-  const field = make('div', 'cfg-field');
-  const syncSelect = selectControl(
-    [
-      { value: 'false', label: 'off' },
-      { value: 'true', label: 'on' }
-    ],
-    String(Boolean(cfg.syncSettings)),
-    (v) => { void handleSyncToggle(v === 'true'); }
-  );
-  syncSelect.setAttribute('aria-label', 'Sync settings');
-  const clearBtn = make('button', 'cfg-btn cfg-sync-clear', 'clear synced copy');
-  clearBtn.type = 'button';
-  clearBtn.addEventListener('click', async () => {
-    const ok = await clearSyncedCopy();
-    if (ok) showToast('cleared synced copy');
-    renderConfig();
-  });
-  field.append(syncSelect, clearBtn);
-  syncRow.append(field);
-  children.push(syncRow);
-
-  const syncState = getSyncState();
-  if (cfg.syncSettings === true && syncState.choice) {
-    const choice = make('div', 'cfg-row');
-    choice.append(make('span', 'cfg-label', 'synced settings found'));
-    const choiceField = make('div', 'cfg-field');
-    const useBtn = make('button', 'cfg-btn cfg-sync-use', 'use synced settings');
-    useBtn.type = 'button';
-    useBtn.addEventListener('click', async () => {
-      await chooseUseSynced(getState().config);
-      renderConfig();
-    });
-    const uploadBtn = make('button', 'cfg-btn cfg-sync-upload', "upload this device's settings");
-    uploadBtn.type = 'button';
-    uploadBtn.addEventListener('click', async () => {
-      await chooseUpload(getState().config);
-      renderConfig();
-    });
-    choiceField.append(useBtn, uploadBtn);
-    choice.append(choiceField);
-    children.push(choice);
-  }
-  if (syncState.error) {
-    const err = make('p', 'cfg-inline-error cfg-sync-error', syncState.error);
-    err.setAttribute('role', 'alert');
-    children.push(err);
-  }
 }
 
 export function buildDataSection() {
@@ -1066,7 +1002,120 @@ export function buildDataSection() {
   actions.append(buttons);
 
   const children = [actions];
-  buildSyncRows(children);
+
+  const savedRow = make('div', 'cfg-row');
+  savedRow.append(make('span', 'cfg-label', 'saved data'));
+  const savedField = make('div', 'cfg-field');
+  const exportSaved = make('button', 'cfg-btn cfg-export-saved', 'export saved data');
+  exportSaved.type = 'button';
+  exportSaved.addEventListener('click', async () => {
+    savedErrors = [];
+    const ctx = await currentTabContext();
+    if (ctx.incognito) {
+      savedErrors = ['saved-data backup is available in regular windows only'];
+      renderConfig();
+      return;
+    }
+    const st = getState();
+    const storedEpoch = await getStored('readLaterEpoch');
+    const payload = buildSavedBackup({ ...st, readLaterEpoch: storedEpoch.readLaterEpoch }, Date.now());
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(`ttytab-saved-${stamp}.json`, `${JSON.stringify(payload, null, 2)}\n`);
+    showToast('saved data exported');
+  });
+  const importSaved = make('button', 'cfg-btn cfg-import-saved', 'import saved data');
+  importSaved.type = 'button';
+  const savedInput = make('input');
+  savedInput.type = 'file';
+  savedInput.accept = 'application/json,.json';
+  savedInput.hidden = true;
+  savedInput.addEventListener('change', async () => {
+    const file = savedInput.files && savedInput.files[0];
+    savedInput.value = '';
+    savedErrors = [];
+    if (!file) return;
+    const ctx = await currentTabContext();
+    if (ctx.incognito) {
+      savedErrors = ['saved-data backup is available in regular windows only'];
+      renderConfig();
+      return;
+    }
+    if (file.size > SAVED_BACKUP_MAX_BYTES) {
+      savedErrors = ['backup file is too large (max 2 MB)'];
+      renderConfig();
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch (err) {
+      savedErrors = [`invalid JSON: ${err.message}`];
+      renderConfig();
+      return;
+    }
+    const validated = validateSavedBackup(parsed, Date.now());
+    if (!validated.ok) {
+      savedErrors = validated.errors;
+      renderConfig();
+      return;
+    }
+    const st = getState();
+    const cfg = st.config || defaultConfig();
+    const curEpoch = await getStored('readLaterEpoch');
+    const merged = mergeSavedBackup(
+      {
+        namedSessions: st.namedSessions || [],
+        swept: st.swept || [],
+        savedPages: st.savedPages || [],
+        readArchive: st.readArchive || [],
+        readLaterEpoch: curEpoch.readLaterEpoch
+      },
+      validated.data,
+      {
+        now: Date.now(),
+        maxNamed: MAX_NAMED_SESSIONS,
+        sweptMax: cfg.sweptMax,
+        sweptRetentionDays: cfg.sweptRetentionDays
+      }
+    );
+    const ok = await setStoredChecked({
+      namedSessions: merged.next.namedSessions,
+      swept: merged.next.swept,
+      savedPages: merged.next.savedPages,
+      readArchive: merged.next.readArchive,
+      ...(merged.next.readLaterEpoch ? { readLaterEpoch: merged.next.readLaterEpoch } : {})
+    });
+    if (!ok) {
+      savedErrors = ["couldn't save imported data"];
+      renderConfig();
+      return;
+    }
+    setState({
+      namedSessions: merged.next.namedSessions,
+      swept: merged.next.swept,
+      savedPages: merged.next.savedPages,
+      readArchive: merged.next.readArchive
+    });
+    await refreshContinue();
+    const totalAdded =
+      merged.added.namedSessions + merged.added.swept + merged.added.savedPages + merged.added.readArchive;
+    const rejected = validated.invalid;
+    showToast(
+      `imported ${totalAdded} ${totalAdded === 1 ? 'entry' : 'entries'}` +
+        (rejected ? ` · skipped ${rejected} invalid` : '') +
+        (merged.skipped.limit ? ` · ${merged.skipped.limit} over session limit` : '')
+    );
+    renderConfig();
+  });
+  importSaved.addEventListener('click', () => savedInput.click());
+  savedField.append(exportSaved, importSaved, savedInput);
+  savedRow.append(savedField);
+  children.push(savedRow);
+  children.push(
+    make('p', 'cfg-hint', 'saved data backup covers sessions and read later; regular windows only. import merges without overwriting.')
+  );
+  if (savedErrors.length) children.push(errorBlock(savedErrors));
+
   for (const session of getState().namedSessions || []) {
     const r = make('div', 'cfg-row cfg-named-session');
     const slotNote = session.pinnedSlot ? ` (Continue slot ${session.pinnedSlot})` : '';
@@ -1239,7 +1288,7 @@ export async function resetAllData() {
   rawErrors = [];
   rawMode = false;
   linkDrafts = [];
-  disableSync();
+  savedErrors = [];
   await refreshCounts();
   await refreshContinue();
   refreshPalette();
@@ -1364,23 +1413,11 @@ export async function initConfig() {
       rawMode = false;
       rawErrors = [];
       importErrors = [];
+      savedErrors = [];
       linkDrafts = [];
     });
   }
 
-  setSyncApplier((patch) => {
-    const ok = updateConfig((c) => {
-      Object.assign(c, patch);
-    });
-    const dialog = document.getElementById('config-dialog');
-    if (dialog && dialog.open) renderConfig();
-    return ok;
-  });
-  setSyncNotify(() => {
-    const dialog = document.getElementById('config-dialog');
-    if (dialog && dialog.open) renderConfig();
-  });
-  listenForSyncChanges();
   const stored = await getStored('config');
   const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
   if (!stored.config) {
@@ -1412,5 +1449,4 @@ export async function initConfig() {
     showHints: cfg.showHints,
     uiScale: cfg.uiScale
   });
-  await initSync(cfg);
 }

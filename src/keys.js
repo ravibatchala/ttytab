@@ -3,10 +3,10 @@
 
 import { getState, setState } from './state.js';
 import { FOCUS, enterInsert, promptInput } from './focus.js';
-import { dismissHint } from './storage.js';
+import { dismissHint, markWelcomeSeen } from './storage.js';
 import { slashCompletion } from './parse.js';
 
-export const RESERVED_KEYS = ['s', 'l', 't', 'u', ',', '?', '/', '1', '2', '3'];
+export const RESERVED_KEYS = ['u', ',', '?', '/', '1', '2', '3'];
 
 export function isReservedKey(key) {
   return RESERVED_KEYS.includes(String(key).toLowerCase());
@@ -33,7 +33,7 @@ const registry = [
     id: 'escape',
     key: 'Escape',
     display: 'esc',
-    label: 'Clear the prompt, then back to normal',
+    label: 'Clear the prompt, then leave typing',
     group: 'Navigate',
     mode: 'any'
   },
@@ -55,7 +55,7 @@ const paletteHints = [
   { display: 'alt \u23ce', label: 'Toggle mute on the selected open tab' },
   { display: 'ctrl j / ctrl k', label: 'Move selection' },
   { display: 'tab', label: 'Complete a slash command' },
-  { display: 'esc', label: 'Clear, then back to normal' }
+  { display: 'esc', label: 'Clear, then leave typing' }
 ];
 
 export function registerKey(action) {
@@ -100,6 +100,30 @@ function isEditable(target) {
   if (target.isContentEditable) return true;
   const tag = target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+function isInteractiveTarget(target) {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'a[href], button, input, textarea, select, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [tabindex]'
+    )
+  );
+}
+
+function keyFromCode(code) {
+  if (typeof code !== 'string') return '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  return '';
+}
+
+function linkKeyForEvent(event, plainKey) {
+  if (event.shiftKey || event.altKey) {
+    const fromCode = keyFromCode(event.code);
+    if (fromCode) return fromCode;
+  }
+  return plainKey;
 }
 
 function modalOpen() {
@@ -166,6 +190,32 @@ function onKeyDown(event) {
   const onPrompt = target === input;
   const inDrawer = Boolean(state.drawerOpen && target && target.closest('#drawer'));
 
+  // One-time welcome: Enter or Esc dismisses it before anything else.
+  if (state.welcomeOpen && (event.key === 'Enter' || event.key === 'Escape') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault();
+    dismissWelcome();
+    return;
+  }
+
+  // Space leader menu: next key is consumed here and never reaches links.
+  if (state.leaderOpen) {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      setState({ leaderOpen: false });
+      return;
+    }
+    if (event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    setState({ leaderOpen: false });
+    if (event.key === 'Escape' || event.key === ' ' || event.code === 'Space') return;
+    if (event.shiftKey) return;
+    const leaderKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    runLeaderAction(leaderKey);
+    return;
+  }
+
   // Ctrl+J / Ctrl+K move through the palette while typing.
   if (event.ctrlKey && !event.altKey && !event.metaKey) {
     const k = event.key.toLowerCase();
@@ -214,10 +264,20 @@ function onKeyDown(event) {
   }
 
   if (state.focus !== FOCUS.NORMAL) return;
+  if (event.repeat) return;
+
+  // Space opens the page-action leader menu only on the page itself, never
+  // while typing, on a control, or while the saved drawer is open.
+  if ((event.key === ' ' || event.code === 'Space') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (state.drawerOpen || isInteractiveTarget(target)) return;
+    event.preventDefault();
+    setState({ leaderOpen: true });
+    return;
+  }
 
   if (altHotkey) {
-    const key = event.code.startsWith('Digit') ? event.code.slice(5).toLowerCase() : event.code.slice(3).toLowerCase();
-    if (linkHandler && linkHandler(key, { alt: true, event })) event.preventDefault();
+    const key = keyFromCode(event.code);
+    if (key && linkHandler && linkHandler(key, { alt: true, event })) event.preventDefault();
     return;
   }
 
@@ -225,9 +285,27 @@ function onKeyDown(event) {
   const action = registry.find((a) => a.mode === 'normal' && a.key === key && a.run);
   if (action && runAction(action, event)) return;
 
-  if (linkHandler && key.length === 1) {
-    if (linkHandler(key, { shift: event.shiftKey, event })) event.preventDefault();
+  if (!state.drawerOpen && linkHandler) {
+    const linkKey = linkKeyForEvent(event, key);
+    if (linkKey.length === 1) {
+      if (linkHandler(linkKey, { shift: event.shiftKey, event })) event.preventDefault();
+    }
   }
+}
+
+export function dismissWelcome() {
+  if (!getState().welcomeOpen) return false;
+  setState({ welcomeOpen: false });
+  markWelcomeSeen();
+  return true;
+}
+
+export function runLeaderAction(key) {
+  const action = registry.find((a) => a.mode === 'leader' && a.key === String(key ?? '').toLowerCase() && typeof a.run === 'function');
+  if (getState().leaderOpen) setState({ leaderOpen: false });
+  if (!action) return false;
+  action.run();
+  return true;
 }
 
 // --- keys overlay -------------------------------------------------------
@@ -312,6 +390,7 @@ function renderKeysOverlay() {
     rows.push(overlayRow('\u25cf', 'a matching tab is already open', 'enter jumps to it'));
     rows.push(overlayRow('shift', 'open a fresh page instead of jumping', 'quick links'));
     rows.push(overlayRow('alt', 'open a quick link in a background tab', 'quick links or alt-click'));
+    rows.push(overlayRow('space', 'page actions never open a link', 'c clean up · p park · s saved · t focus'));
     groups.set('Quick links', rows);
   }
 
@@ -331,7 +410,7 @@ function renderKeysOverlay() {
   note.className = 'empty-line';
   note.style.marginTop = '18px';
   note.textContent =
-    'reserved for the page: s l t u , ? / 1 2 3 esc \u00b7 quick-link keys are single letters or digits 0 4-9';
+    'reserved for the page: u , ? / 1 2 3 esc \u00b7 space opens page actions \u00b7 quick-link keys are letters except u, plus 0 4-9';
   body.append(note);
 }
 
@@ -346,6 +425,12 @@ export function openKeysOverlay() {
 
 export function initKeys() {
   document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('blur', () => {
+    if (getState().leaderOpen) setState({ leaderOpen: false });
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && getState().leaderOpen) setState({ leaderOpen: false });
+  });
   const dialog = document.getElementById('keys-dialog');
   if (dialog) {
     dialog.addEventListener('close', () => {

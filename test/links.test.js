@@ -34,28 +34,33 @@ test('normalizeLinkUrl adds https and rejects non-http urls', () => {
 test('suggestHotkey picks the first unused letter and never a reserved key', () => {
   const links = [{ id: 'a', hotkey: 'c' }];
   assert.equal(suggestHotkey('calendar', links), 'a');
-  assert.equal(suggestHotkey('sweep', [{ id: 's1', hotkey: 'x' }, { id: 's2', hotkey: 'w' }]), 'e');
+  // s/l/t/c/p are ordinary link keys now; only u and 1-3 are reserved.
+  assert.equal(suggestHotkey('sweep', [{ id: 's1', hotkey: 'x' }, { id: 's2', hotkey: 'w' }]), 's');
+  assert.equal(suggestHotkey('links', [{ id: 's1', hotkey: 'l' }]), 'i');
   // editing a link ignores its own hotkey
   assert.equal(suggestHotkey('calendar', [{ id: 'a', hotkey: 'c' }], 'a'), 'c');
-  // all letters taken -> digits 0, 4-9 only
-  const allLetters = 'abcdefghijklmnopqrstuvwxyz'.split('').map((h, i) => ({ id: `l${i}`, hotkey: h }));
-  assert.equal(suggestHotkey('anything', allLetters), '0');
+  // all free letters taken -> digits 0, 4-9 only
+  const allFreeLetters = 'abcdefghijklmnopqrstuvwxyz'.split('').filter((h) => h !== 'u').map((h, i) => ({ id: `l${i}`, hotkey: h }));
+  assert.equal(suggestHotkey('anything', allFreeLetters), '0');
   // reserved keys never suggested
   for (const name of ['sweep', 'links', 'today', 'undo', 'config']) {
     const h = suggestHotkey(name, []);
-    assert.ok(!['s', 'l', 't', 'u', '1', '2', '3', '/', '?', ','].includes(h), `bad suggestion ${h} for ${name}`);
+    assert.ok(!['u', '1', '2', '3', '/', '?', ','].includes(h), `bad suggestion ${h} for ${name}`);
   }
 });
 
 test('validateLinkInput rejects reserved, invalid and duplicate hotkeys', () => {
   const links = [{ id: 'github', name: 'github', url: 'https://github.com', hotkey: 'g' }];
 
-  const reserved = validateLinkInput({ name: 'sweep', url: 'https://sweep.example', hotkey: 's' }, links);
+  const reserved = validateLinkInput({ name: 'undo', url: 'https://undo.example', hotkey: 'u' }, links);
   assert.equal(reserved.ok, false);
   assert.match(reserved.errors.hotkey, /reserved/);
 
-  for (const k of ['1', '2', '3', '/', '?', ',', 'l', 't', 'u']) {
+  for (const k of ['1', '2', '3', '/', '?', ',', 'u']) {
     assert.equal(validateLinkInput({ name: 'x', url: 'https://x.example', hotkey: k }, links).ok, false, k);
+  }
+  for (const k of ['s', 'l', 't', 'c', 'p', '0', '4', '9']) {
+    assert.equal(validateLinkInput({ name: 'x', url: 'https://x.example', hotkey: k }, links).ok, true, k);
   }
 
   const dup = validateLinkInput({ name: 'gitlab', url: 'https://gitlab.com', hotkey: 'g' }, links);

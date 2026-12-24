@@ -372,7 +372,7 @@ test('recents only open in INSERT while a typed query opens anywhere in the prom
 });
 
 
-test('/mute lists audible/muted tabs with mute-kind rows and toggles on open', () => {
+test('/audio lists audible and muted tabs; /mute command is removed', () => {
   const tabs = [
     { id: 1, windowId: 1, title: 'quiet', url: 'https://q.example', mutedInfo: { muted: true }, lastAccessed: now - 60000 },
     { id: 2, windowId: 1, title: 'sound', url: 'https://s.example', audible: true, lastAccessed: now - 60000 },
@@ -383,7 +383,8 @@ test('/mute lists audible/muted tabs with mute-kind rows and toggles on open', (
   const empty = muteRows(tabs.slice(2), 0, now);
   assert.equal(empty[0].title, 'no tabs are playing sound');
   const cmdRows = buildRows('/mute', { currentWindowId: 1, tabs, bookmarks: [], history: [] }, now, 0);
-  assert.ok(cmdRows.every((r) => r.kind === 'mute'));
+  assert.ok(cmdRows.every((r) => r.kind !== 'mute'));
+  assert.ok(cmdRows.some((r) => r.kind === 'run' && r.payload && r.payload.name === 'mute') === false);
 });
 
 

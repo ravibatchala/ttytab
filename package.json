@@ -12,6 +12,10 @@
     "probe:saved": "node tools/firefox-probes/probe74.mjs",
     "probe:parked": "node tools/firefox-probes/probe75.mjs",
     "probe:continue": "node tools/firefox-probes/probe76.mjs",
+    "probe:keymap": "node tools/firefox-probes/probe77.mjs",
+    "probe:park": "node tools/firefox-probes/probe78.mjs",
+    "probe:links": "node tools/firefox-probes/probe79.mjs",
+    "probe:library": "node tools/firefox-probes/probe80.mjs",
     "fixture": "node tools/firefox-probes/localserver.mjs",
     "icons": "node tools/firefox-probes/icon-shots.mjs"
   },

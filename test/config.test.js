@@ -58,18 +58,19 @@ test('showHints defaults to auto and the hint row precedence follows it', () => 
   assert.equal(hintRowVisible('never', 1, false), false);
 });
 
-test('syncSettings defaults off and validates as a boolean', () => {
-  assert.equal(defaultConfig().syncSettings, false);
-  assert.equal(validateConfig(validRaw({ syncSettings: true })).ok, true);
-  assert.equal(validateConfig(validRaw({ syncSettings: false })).ok, true);
-  for (const bad of ['true', 1, null]) {
-    const res = validateConfig(validRaw({ syncSettings: bad }));
-    assert.equal(res.ok, false, String(bad));
-    assert.ok(res.errors.some((e) => e.startsWith('syncSettings:')));
+test('showSingleClosedTabs defaults off and validates as a boolean', () => {
+  assert.equal(defaultConfig().showSingleClosedTabs, false);
+  assert.equal(validateConfig(validRaw({ showSingleClosedTabs: true })).ok, true);
+  assert.equal(validateConfig(validRaw({ showSingleClosedTabs: false })).ok, true);
+  for (const bad of ['yes', 1, null]) {
+    const res = validateConfig(validRaw({ showSingleClosedTabs: bad }));
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.startsWith('showSingleClosedTabs:')));
   }
-  const legacy = { ...defaultConfig() };
+  const legacy = defaultConfig();
   delete legacy.syncSettings;
-  assert.equal(coerceConfig(legacy).syncSettings, false);
+  assert.equal(coerceConfig(legacy).showSingleClosedTabs, false);
+  assert.equal('syncSettings' in validateConfig(validRaw({})).config, false);
 });
 
 test('uiScale defaults to normal and validates compact / normal / wide', () => {
@@ -158,7 +159,7 @@ test('links list rejects hostile, duplicate and reserved entries', () => {
     [
       { id: 'ok', name: 'Docs', url: 'docs.example', hotkey: 'o' },
       { id: 'bad-url', name: 'Evil', url: 'javascript:alert(1)', hotkey: 'e' },
-      { id: 'reserved', name: 'Sweep', url: 'https://sweep.example', hotkey: 's' },
+      { id: 'reserved', name: 'Undo', url: 'https://undo.example', hotkey: 'u' },
       { id: 'clash', name: 'Other', url: 'https://other.example', hotkey: 'o' },
       { id: 'extra', name: 'X', url: 'https://x.example', hotkey: 'x', onclick: 'evil' },
       { id: 'ok', name: 'Dup id', url: 'https://dup.example', hotkey: 'q' }

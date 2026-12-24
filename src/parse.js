@@ -16,6 +16,7 @@ export const OMNIBOX_HINT =
 export const OMNIBOX_COMMAND_WORDS = [
   'park',
   'save',
+  'cleanup',
   'sweep',
   'dupe',
   'discard',
@@ -24,7 +25,6 @@ export const OMNIBOX_COMMAND_WORDS = [
   'read',
   'theme',
   'audio',
-  'mute',
   'link',
   'config'
 ];

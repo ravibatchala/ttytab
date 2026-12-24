@@ -29,12 +29,12 @@ const DAY_MS = 86400000;
 const now = Date.UTC(2026, 11, 21, 12, 0, 0);
 const epoch = now - 5000;
 
-test('footer count sums swept tabs and saved pages and hides active snoozes', () => {
+test('read-later counts apply to saved pages only and hide active snoozes', () => {
   assert.equal(sweptTabCount([]), 0);
   assert.equal(sweptTabCount([{ tabs: [1, 2, 3] }, { tabs: [1] }]), 4);
   assert.equal(
     readLaterCount({ swept: [{ tabs: [1, 2, 3] }, { tabs: [1] }], savedPages: [{ id: 'a' }, { id: 'b' }] }),
-    6
+    2
   );
   assert.equal(readLaterCount({}), 0);
 
@@ -47,13 +47,13 @@ test('footer count sums swept tabs and saved pages and hides active snoozes', ()
     { id: 's-snoozed', lastTouchedAt: now - 20 * DAY_MS, snoozedUntil: now + DAY_MS, tabs: [{}] }
   ];
   const sum = summarizeReadLater(pages, swept, now, 14);
-  assert.deepEqual(sum, { count: 3, due: 0 });
+  assert.deepEqual(sum, { count: 1, due: 0 });
   assert.deepEqual(readLaterSummary({ savedPages: pages, swept, config: { readLaterReviewDays: 14 } }, now), {
-    count: 3,
+    count: 1,
     due: 0
   });
 
-  // A snoozed due item stays hidden until its time arrives; then it counts
+  // A snoozed page stays hidden until its time arrives; then it counts
   // again and its age (measured from lastTouchedAt) decides due status.
   const woken = [{ id: 'wake', lastTouchedAt: now - 20 * DAY_MS, snoozedUntil: now - 1 }];
   assert.deepEqual(summarizeReadLater(woken, [], now, 14), { count: 1, due: 1 });
@@ -61,7 +61,7 @@ test('footer count sums swept tabs and saved pages and hides active snoozes', ()
   assert.equal(isSnoozeDue(woken[0], now), true);
 });
 
-test('due count counts items (a swept session is one item), not tabs', () => {
+test('due counts saved pages only; swept recovery sessions never age or become due', () => {
   const pages = [
     { id: 'a', lastTouchedAt: now - 15 * DAY_MS },
     { id: 'b', lastTouchedAt: now - 14 * DAY_MS }
@@ -69,9 +69,9 @@ test('due count counts items (a swept session is one item), not tabs', () => {
   const swept = [
     { id: 's', lastTouchedAt: now - 15 * DAY_MS, tabs: [{}, {}, {}, {}] }
   ];
-  assert.deepEqual(summarizeReadLater(pages, swept, now, 14), { count: 6, due: 3 });
+  assert.deepEqual(summarizeReadLater(pages, swept, now, 14), { count: 2, due: 2 });
   const due = dueReadLaterItems(pages, swept, now, 14);
-  assert.deepEqual(due.map((d) => `${d.kind}:${d.id}`).sort(), ['page:a', 'page:b', 'swept:s']);
+  assert.deepEqual(due.map((d) => `${d.kind}:${d.id}`).sort(), ['page:a', 'page:b']);
 });
 
 test('review days default to 14 and accept only 0 (off) or 3 to 90', () => {
@@ -164,7 +164,7 @@ test('boundaries are timestamp maths only, so a daylight saving change cannot sh
   assert.equal(readLaterStatus({ lastTouchedAt: before }, after, 1).status, 'due');
 });
 
-test('partition keeps fresh/due items, moves archived ones into the archive and never deletes', () => {
+test('partition archives old pages, keeps fresh/due pages and leaves swept recovery records untouched', () => {
   const pages = [
     { id: 'new', url: 'https://new.example', title: 'New page', savedAt: now - 3 * DAY_MS, lastTouchedAt: now - 3 * DAY_MS },
     { id: 'due', url: 'https://due.example', title: 'Due page', savedAt: now - 20 * DAY_MS, lastTouchedAt: now - 14 * DAY_MS },
@@ -177,18 +177,17 @@ test('partition keeps fresh/due items, moves archived ones into the archive and 
   ];
   const res = partitionReadLater(pages, swept, { now, reviewDays: 14, fallbackTime: epoch, archive: [] });
   assert.deepEqual(res.savedPages.map((p) => p.id), ['new', 'due']);
-  assert.deepEqual(res.swept.map((s) => s.id), ['s-fresh', 's-due']);
-  assert.deepEqual(res.archive.map((a) => `${a.kind}:${a.id}`).sort(), ['page:old', 'swept:s-old']);
+  assert.deepEqual(res.swept.map((s) => s.id), ['s-fresh', 's-due', 's-old']);
+  assert.ok(res.swept.every((s) => !('snoozedUntil' in s)));
+  assert.deepEqual(res.archive.map((a) => `${a.kind}:${a.id}`).sort(), ['page:old']);
   assert.equal(res.changed, true);
   assert.ok(res.archive.every((a) => a.archivedAt === now));
-  // the archived swept session keeps its tabs so the archive can count them
-  assert.equal(res.archive.find((a) => a.id === 's-old').tabs.length, 1);
   // nothing was deleted: every original record is still in one of the lists
   assert.equal(res.savedPages.length + res.swept.length + res.archive.length, pages.length + swept.length);
 
   const again = partitionReadLater(res.savedPages, res.swept, { now, reviewDays: 14, fallbackTime: epoch, archive: res.archive });
   assert.equal(again.changed, false);
-  assert.equal(again.archive.length, 2);
+  assert.equal(again.archive.length, 1);
   assert.deepEqual(again.savedPages, res.savedPages);
 });
 
@@ -374,7 +373,7 @@ test('saved summary counts visible sessions, pages and swept rows with read-late
   ];
   const named = [{ id: 'n1', name: 'Work' }, { id: 'n2', name: 'Notes' }];
   const sum = summarizeSaved(pages, swept, named, now, 14);
-  assert.deepEqual(sum, { count: 5, sessions: 2, readLater: 3, pages: 2, swept: 1, due: 1 });
+  assert.deepEqual(sum, { count: 7, sessions: 2, readLater: 3, pages: 3, swept: 2, due: 1 });
   assert.deepEqual(
     savedSummary({ savedPages: pages, swept, namedSessions: named, config: { readLaterReviewDays: 14 } }, now),
     sum

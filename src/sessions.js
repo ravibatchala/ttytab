@@ -3,11 +3,12 @@
 
 import { getState, setState, showToast } from './state.js';
 import { registerKey } from './keys.js';
-import { getStored, setStored, writeCache } from './storage.js';
+import { getStored, setStored, setStoredChecked, writeCache } from './storage.js';
 import { armUndo } from './undo.js';
 import { registerCommand, setNamedSessionRestorer } from './palette.js';
 import { formatWake, reviewDaysFor } from './readlater-core.js';
-import { filterClosedSessionsByContext, tabInContext, normalizeUrl } from './ranking.js';
+import { isLowValueClosedUrl } from './continue-filter.js';
+import { filterClosedSessionsByContext, tabInContext } from './ranking.js';
 import { currentTabContext } from './recents.js';
 
 const DAY = 86400000;
@@ -202,7 +203,7 @@ export function pruneSwept(list, now = Date.now(), max = 20, retentionDays = 30)
         }))
       };
       // Read-later lifecycle fields (added in v2) survive pruning.
-      for (const key of ['savedAt', 'lastTouchedAt', 'snoozedUntil']) {
+      for (const key of ['savedAt', 'lastTouchedAt']) {
         if (Number.isFinite(s[key]) && s[key] > 0) out[key] = s[key];
       }
       if (typeof s.title === 'string' && s.title) out.title = s.title;
@@ -231,10 +232,10 @@ function decorateSlot(candidate, now) {
         time: candidate.time,
         tabs,
         title: candidate.title,
-        meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
+        meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 cleaned up ${rel}`,
         minor: `${candidate.title} \u00b7 ${rel}`,
         action: 'restore',
-        tag: 'swept'
+        tag: 'cleaned'
       };
     }
     return {
@@ -242,11 +243,11 @@ function decorateSlot(candidate, now) {
       id: candidate.id,
       time: candidate.time,
       tabs,
-      title: `swept \u00b7 ${tabWord}`,
-      meta: `${tabWord} \u00b7 swept ${rel}`,
-      minor: `swept \u00b7 ${tabWord} \u00b7 ${rel}`,
+      title: `cleaned up \u00b7 ${tabWord}`,
+      meta: `${tabWord} \u00b7 cleaned up ${rel}`,
+      minor: `cleaned up \u00b7 ${tabWord} \u00b7 ${rel}`,
       action: 'restore',
-      tag: 'swept'
+      tag: 'cleaned'
     };
   }
   if (candidate.kind === 'named') {
@@ -287,6 +288,7 @@ function decorateSlot(candidate, now) {
   return {
     kind: 'closed',
     sessionId: candidate.id,
+    ...(candidate.manualRestore ? { manualRestore: true } : {}),
     time: candidate.time,
     tabs,
     title,
@@ -335,6 +337,10 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
       .map((entry) => (typeof entry === 'string' ? entry : entry && entry.key))
       .filter(Boolean)
   );
+  const showSingleClosedTabs = options?.showSingleClosedTabs !== false;
+  const seenUrls = new Set(
+    (Array.isArray(options?.openUrls) ? options.openUrls : []).filter((u) => typeof u === 'string' && u)
+  );
   const multi = [];
   const singles = [];
 
@@ -346,10 +352,10 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   const addOwnClosed = (tabs, at) => {
     if (!Array.isArray(tabs) || !Number.isFinite(at)) return;
     for (const tab of tabs) {
-      const norm = normalizeUrl(tab && tab.url);
-      if (!norm) continue;
-      if (!ownClosedUrls.has(norm)) ownClosedUrls.set(norm, []);
-      ownClosedUrls.get(norm).push(at);
+      const raw = tab && typeof tab.url === 'string' ? tab.url : '';
+      if (!raw) continue;
+      if (!ownClosedUrls.has(raw)) ownClosedUrls.set(raw, []);
+      ownClosedUrls.get(raw).push(at);
     }
   };
   for (const session of Array.isArray(swept) ? swept : []) {
@@ -369,55 +375,73 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   const isOwnCloseEntry = (tabs, time) => {
     if (!ownClosedUrls.size || !tabs.length) return false;
     return tabs.every((tab) => {
-      const times = ownClosedUrls.get(normalizeUrl(tab.url));
+      const times = ownClosedUrls.get(tab && typeof tab.url === 'string' ? tab.url : '');
       return Boolean(times && times.some((at) => time >= at - 1000 && time <= at + 30000));
     });
   };
 
-  for (const s of recentClosed) {
-    if (!s) continue;
+  // Newest first so duplicate suppression keeps the most recently closed
+  // entry. Exact raw URLs are compared (hash/query/tracking stay significant).
+  const orderedRecent = (Array.isArray(recentClosed) ? recentClosed : [])
+    .filter(Boolean)
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => {
+      const ta = Number.isFinite(a.entry.lastModified) ? a.entry.lastModified : 0;
+      const tb = Number.isFinite(b.entry.lastModified) ? b.entry.lastModified : 0;
+      return tb - ta || a.index - b.index;
+    })
+    .map((x) => x.entry);
+
+  for (const s of orderedRecent) {
     const time = s.lastModified || now;
     // Firefox exposes the restore handle as sessionId on the window or tab;
     // older fixtures and Chrome-style data carry it as a top-level id.
     if (s.window && Array.isArray(s.window.tabs)) {
-      const tabs = withoutOwnPages(s.window.tabs, extensionUrl);
-      if (!tabs.length) continue;
-      if (isOwnCloseEntry(tabs, time)) continue;
+      const rawTabs = s.window.tabs.filter((t) => t && typeof t === 'object');
+      const usable = rawTabs.filter((t) => !isLowValueClosedUrl(t.url));
+      if (!usable.length) continue;
+      if (isOwnCloseEntry(usable, time)) continue;
       const sessionId = s.window.sessionId || s.id;
       if (!sessionId) continue;
       if (dismissedKeys.has(`closed:${String(sessionId)}`)) continue;
-      const candidate = { kind: 'closed', id: String(sessionId), tabs, time };
-      if (tabs.length >= 2) multi.push(candidate);
-      else singles.push(candidate);
+      const kept = [];
+      for (const tab of usable) {
+        const url = typeof tab.url === 'string' ? tab.url : '';
+        if (url && seenUrls.has(url)) continue;
+        kept.push(tab);
+        if (url) seenUrls.add(url);
+      }
+      if (!kept.length) continue;
+      const manualRestore = kept.length !== rawTabs.length;
+      const candidate = { kind: 'closed', id: String(sessionId), tabs: kept, time, ...(manualRestore ? { manualRestore: true } : {}) };
+      // A closed window stays a closed-window row (shown by default), even if
+      // filtering leaves only one useful tab; hide only when nothing is left.
+      multi.push(candidate);
     } else if (s.tab) {
-      const tabs = withoutOwnPages([s.tab], extensionUrl);
-      if (!tabs.length) continue;
-      if (isOwnCloseEntry(tabs, time)) continue;
+      const tabs = [s.tab].filter((t) => t && typeof t === 'object');
+      const usable = tabs.filter((t) => !isLowValueClosedUrl(t.url));
+      if (!usable.length) continue;
+      if (isOwnCloseEntry(usable, time)) continue;
       const sessionId = s.tab.sessionId || s.id;
       if (!sessionId) continue;
       if (dismissedKeys.has(`closed:${String(sessionId)}`)) continue;
-      singles.push({ kind: 'closed', id: String(sessionId), tabs, time });
+      const tab = usable[0];
+      const url = typeof tab.url === 'string' ? tab.url : '';
+      if (url && seenUrls.has(url)) continue;
+      if (url) seenUrls.add(url);
+      singles.push({ kind: 'closed', id: String(sessionId), tabs: [tab], time });
     }
   }
 
   // Prefer closed windows; only fall back to single tabs when there are few.
   const candidates = [...multi];
-  if (multi.length < 3) candidates.push(...singles);
+  if (showSingleClosedTabs && multi.length < 3) candidates.push(...singles);
   for (const s of swept) {
     if (!s || !Array.isArray(s.tabs)) continue;
     if (dismissedKeys.has(`swept:${String(s.id)}`)) continue;
     const tabs = withoutOwnPages(s.tabs, extensionUrl);
     if (!tabs.length) continue;
-    // A snooze marker in the past means the snooze is due: the item wakes up
-    // and shows here as a "snoozed · …" reminder until it is opened or kept.
-    // While the snooze is still in the future the session stays hidden.
-    const until = Number.isFinite(s.snoozedUntil) ? s.snoozedUntil : 0;
-    if (until > 0) {
-      if (until <= now) {
-        candidates.push({ kind: 'snoozed', sourceKind: 'swept', id: s.id, tabs, time: until, until });
-      }
-      continue;
-    }
+    // Cleaned-up/swept sessions are recovery records; they never snooze/age.
     candidates.push({
       kind: 'swept',
       id: s.id,
@@ -505,7 +529,7 @@ export async function markOwnClosedTabs(tabs, at = Date.now()) {
   const urls = [
     ...new Set(
       (Array.isArray(tabs) ? tabs : [])
-        .map((tab) => normalizeUrl(tab && tab.url))
+        .map((tab) => (tab && typeof tab.url === 'string' ? tab.url : ''))
         .filter(Boolean)
     )
   ];
@@ -572,6 +596,15 @@ export async function refreshContinue() {
   const namedSessions = await loadNamedSessions();
   const ownClosed = await loadOwnClosed();
   const dismissed = await loadContinueDismissed();
+  let openUrls = [];
+  try {
+    const openTabs = (await browser.tabs.query({})) || [];
+    openUrls = openTabs
+      .filter((t) => t && tabInContext(t, context.incognito) && typeof t.url === 'string' && t.url)
+      .map((t) => t.url);
+  } catch {
+    openUrls = [];
+  }
   const st = getState();
   const slots = buildContinue(recent, swept, Date.now(), 3, {
     extensionUrl: runtimeNewTabUrl(),
@@ -579,6 +612,8 @@ export async function refreshContinue() {
     namedSessions,
     ownClosed,
     dismissed,
+    openUrls,
+    showSingleClosedTabs: st.config?.showSingleClosedTabs === true,
     reviewDays: reviewDaysFor(st.config)
   });
   setState({ continueSlots: slots, swept, namedSessions });
@@ -591,6 +626,7 @@ export async function refreshContinue() {
       sourceKind: s.sourceKind,
       slot: s.slot,
       tag: s.tag,
+      ...(s.manualRestore ? { manualRestore: true } : {}),
       ...(s.pinnedSlot ? { pinnedSlot: s.pinnedSlot } : {}),
       title: s.title,
       meta: s.meta,
@@ -735,71 +771,411 @@ async function removeNamedSessionRecord(id) {
   return true;
 }
 
-export async function parkTabs(rawName = '') {
-  const name = String(rawName ?? '').trim();
-  const tabs = await currentWindowTabs();
-  const candidates = tabs.filter(parksCandidate);
-  if (!candidates.length) {
-    showToast('nothing to park');
-    return 0;
-  }
-  const now = Date.now();
-  const snapshot = snapshotTabs(candidates);
-  let record;
-  if (name) {
-    const named = await loadNamedSessions();
-    if (named.length >= MAX_NAMED_SESSIONS) {
-      showToast(`named session limit reached (${MAX_NAMED_SESSIONS})`);
-      return 0;
-    }
-    record = makeNamedSession({ name, origin: 'park', tabs: snapshot, now });
-    if (!record) {
-      showToast('nothing to park');
-      return 0;
-    }
-    await setStored({ namedSessions: [record, ...named] });
-  } else {
-    record = {
-      id: `swept-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: now,
-      savedAt: now,
-      lastTouchedAt: now,
-      title: formatParkedTitle(now),
-      tabs: snapshot
-    };
-    const cfg = getState().config || {};
-    const stored = await getStored('swept');
-    const list = Array.isArray(stored.swept) ? stored.swept : [];
-    const next = pruneSwept(
-      [record, ...list],
-      now,
-      Number.isFinite(cfg.sweptMax) ? cfg.sweptMax : 20,
-      Number.isFinite(cfg.sweptRetentionDays) ? cfg.sweptRetentionDays : 30
-    );
-    await setStored({ swept: next });
-  }
-  await markOwnClosedTabs(candidates);
+const PARKED_TITLE_RE = /^parked \u00b7 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+function parkSiteForUrl(url) {
   try {
-    await browser.tabs.remove(candidates.map((t) => t.id));
+    const u = new URL(url);
+    if (u.protocol === 'file:') return 'file';
+    const host = (u.hostname || u.protocol).toLowerCase().replace(/^www\./, '');
+    return host || 'other';
   } catch {
-    // Some tabs may already be gone.
+    return 'other';
   }
-  const parkedCount = `${snapshot.length} ${snapshot.length === 1 ? 'tab' : 'tabs'}`;
-  armUndo({
-    label: name ? `parked ${parkedCount} as '${name}'` : `parked ${parkedCount}`,
-    undoFn: async () => {
-      await recreateParkedTabs(snapshot);
-      if (name) await removeNamedSessionRecord(record.id);
-      else {
-        const stored = await getStored('swept');
-        const list = Array.isArray(stored.swept) ? stored.swept : [];
-        await setStored({ swept: list.filter((s) => s && s.id !== record.id) });
-      }
-      await refreshContinue();
+}
+
+function parkSnapshot(tabs) {
+  return (Array.isArray(tabs) ? tabs : [])
+    .filter((t) => t && typeof t.url === 'string' && t.url)
+    .map((t) => ({
+      id: t.id,
+      url: t.url,
+      title: String(t.title || ''),
+      ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {})
+    }));
+}
+
+async function getParkableTabs() {
+  const tabs = await currentWindowTabs();
+  return tabs
+    .filter(parksCandidate)
+    .map((t) => ({
+      id: t.id,
+      windowId: t.windowId,
+      url: t.url,
+      title: String(t.title || ''),
+      ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {}),
+      site: parkSiteForUrl(t.url)
+    }));
+}
+
+function parkTabsWord(n) {
+  return `${n} ${n === 1 ? 'tab' : 'tabs'}`;
+}
+
+export function parkFilteredTabs(flow) {
+  if (!flow || !Array.isArray(flow.tabs)) return [];
+  const q = String(flow.filter || '').trim().toLowerCase();
+  if (!q) return flow.tabs;
+  return flow.tabs.filter(
+    (t) =>
+      String(t.title || '').toLowerCase().includes(q) ||
+      String(t.url || '').toLowerCase().includes(q) ||
+      String(t.site || '').toLowerCase().includes(q)
+  );
+}
+
+export function parkSelectedCount(flow) {
+  return flow && Array.isArray(flow.selectedIds) ? flow.selectedIds.length : 0;
+}
+
+export async function openParkPicker() {
+  const tabs = await getParkableTabs();
+  if (!tabs.length) {
+    showToast('nothing to park');
+    return false;
+  }
+  const ids = tabs.map((t) => t.id);
+  setState({
+    parkFlow: {
+      id: `park-${Date.now().toString(36)}`,
+      mode: 'picker',
+      name: '',
+      tabs,
+      selectedIds: ids,
+      filter: '',
+      error: ''
     }
   });
-  await refreshContinue();
-  return snapshot.length;
+  return true;
+}
+
+export async function openParkPreviewForName(rawName = '') {
+  const tabs = await getParkableTabs();
+  if (!tabs.length) {
+    showToast('nothing to park');
+    return false;
+  }
+  return prepareParkConfirm(String(rawName ?? '').trim(), tabs);
+}
+
+function setParkError(message) {
+  const flow = getState().parkFlow;
+  if (flow) setState({ parkFlow: { ...flow, error: message } });
+  showToast(message);
+}
+
+async function prepareParkConfirm(requestedName, tabs) {
+  const snapshot = parkSnapshot(tabs);
+  if (!snapshot.length) {
+    showToast('nothing to park');
+    return false;
+  }
+  const named = await loadNamedSessions();
+  const requested = String(requestedName ?? '').trim();
+  const existing = requested
+    ? named.find((s) => s && typeof s.name === 'string' && s.name.trim().toLowerCase() === requested.toLowerCase())
+    : null;
+  if (!existing && named.length >= MAX_NAMED_SESSIONS) {
+    const msg = `saved session limit reached (${MAX_NAMED_SESSIONS}); tabs were not closed`;
+    setParkError(msg);
+    return false;
+  }
+  const existingUrls = existing ? new Set((existing.tabs || []).map((t) => t.url)) : new Set();
+  const duplicateCount = existing ? snapshot.filter((t) => existingUrls.has(t.url)).length : 0;
+  const now = Date.now();
+  const sessionName = existing ? existing.name : requested || formatParkedTitle(now);
+  setState({
+    parkFlow: {
+      id: `park-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      mode: 'confirm',
+      requestedName: requested,
+      existingId: existing ? existing.id : '',
+      existingName: existing ? existing.name : '',
+      existingOrigin: existing ? existing.origin : '',
+      name: sessionName,
+      tabs: snapshot,
+      duplicateCount,
+      addCount: existing ? snapshot.length - duplicateCount : snapshot.length,
+      error: ''
+    }
+  });
+  return true;
+}
+
+export async function previewParkSelection() {
+  const flow = getState().parkFlow;
+  if (!flow || flow.mode !== 'picker') return false;
+  const selected = flow.tabs.filter((t) => flow.selectedIds.includes(t.id));
+  if (!selected.length) {
+    showToast('select at least one tab');
+    return false;
+  }
+  return prepareParkConfirm(flow.name || '', selected);
+}
+
+export function parkToggleTab(id) {
+  const flow = getState().parkFlow;
+  if (!flow || flow.mode !== 'picker') return false;
+  const selected = new Set(flow.selectedIds);
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  setState({ parkFlow: { ...flow, selectedIds: flow.tabs.filter((t) => selected.has(t.id)).map((t) => t.id), error: '' } });
+  return true;
+}
+
+export function parkToggleSite(site) {
+  const flow = getState().parkFlow;
+  if (!flow || flow.mode !== 'picker') return false;
+  const visible = parkFilteredTabs(flow).filter((t) => t.site === site);
+  if (!visible.length) return false;
+  const selected = new Set(flow.selectedIds);
+  const allSelected = visible.every((t) => selected.has(t.id));
+  for (const t of visible) {
+    if (allSelected) selected.delete(t.id);
+    else selected.add(t.id);
+  }
+  setState({ parkFlow: { ...flow, selectedIds: flow.tabs.filter((t) => selected.has(t.id)).map((t) => t.id), error: '' } });
+  return true;
+}
+
+export function parkSelectAll(select) {
+  const flow = getState().parkFlow;
+  if (!flow || flow.mode !== 'picker') return false;
+  const visible = parkFilteredTabs(flow);
+  const selected = new Set(flow.selectedIds);
+  for (const t of visible) {
+    if (select) selected.add(t.id);
+    else selected.delete(t.id);
+  }
+  setState({ parkFlow: { ...flow, selectedIds: flow.tabs.filter((t) => selected.has(t.id)).map((t) => t.id), error: '' } });
+  return true;
+}
+
+export function parkSetFilter(text) {
+  const flow = getState().parkFlow;
+  if (!flow || flow.mode !== 'picker') return false;
+  setState({ parkFlow: { ...flow, filter: String(text ?? '').slice(0, 80), error: '' } });
+  return true;
+}
+
+function releaseParkDialogFocus() {
+  const input = document.getElementById('prompt');
+  if (input && document.activeElement === input) input.blur();
+}
+
+export function cancelParkFlow() {
+  if (getState().parkFlow) setState({ parkFlow: null });
+  releaseParkDialogFocus();
+  return true;
+}
+
+async function closeParkTabs(tabs) {
+  const ids = [...new Set((Array.isArray(tabs) ? tabs : []).map((t) => t && t.id).filter((id) => id != null))];
+  if (!ids.length) return 0;
+  let existingIds = new Set(ids);
+  try {
+    const current = (await browser.tabs.query({})) || [];
+    existingIds = new Set(current.filter((t) => ids.includes(t.id)).map((t) => t.id));
+  } catch {
+    // Fall through and try the ids.
+  }
+  let closed = 0;
+  for (const id of ids) {
+    if (!existingIds.has(id)) continue;
+    try {
+      await browser.tabs.remove(id);
+      closed += 1;
+    } catch {
+      // Tab already closed.
+    }
+  }
+  return closed;
+}
+
+let parkConfirmBusy = false;
+
+// Confirm the current park preview: persist first with a strict write, then
+// close only the previewed tabs. Storage failure/limit closes nothing.
+export async function confirmParkFlow() {
+  const flow = getState().parkFlow;
+  if (!flow || flow.mode !== 'confirm' || parkConfirmBusy) return false;
+  parkConfirmBusy = true;
+  try {
+    const selectedTabs = parkSnapshot(flow.tabs);
+    if (!selectedTabs.length) {
+      setParkError('nothing to park');
+      return false;
+    }
+    const now = Date.now();
+    const named = await loadNamedSessions();
+    let existing = flow.existingId ? named.find((s) => s && s.id === flow.existingId) : null;
+    if (!existing && flow.requestedName) {
+      existing = named.find((s) => s && typeof s.name === 'string' && s.name.trim().toLowerCase() === flow.requestedName.toLowerCase()) || null;
+    }
+    if (!existing && named.length >= MAX_NAMED_SESSIONS) {
+      setParkError(`saved session limit reached (${MAX_NAMED_SESSIONS}); tabs were not closed`);
+      return false;
+    }
+
+    let writeOk = false;
+    let label = '';
+    let undoFn = null;
+    let markerKey = '';
+
+    if (existing) {
+      const existingUrls = new Set((existing.tabs || []).map((t) => t.url));
+      const addTabs = selectedTabs
+        .filter((t) => !existingUrls.has(t.url))
+        .map((t) => ({ url: t.url, title: t.title, ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {}) }));
+      const updated = {
+        ...existing,
+        tabs: [...(existing.tabs || []), ...addTabs],
+        origin: 'park',
+        lastTouchedAt: now
+      };
+      delete updated.lastRestoredAt;
+      markerKey = `named:${String(existing.id)}`;
+      const storedMarkers = await getStored('continueDismissed');
+      const rawMarkers = Array.isArray(storedMarkers.continueDismissed) ? storedMarkers.continueDismissed : [];
+      const prevMarkerEntry = rawMarkers.find((e) => e && e.key === markerKey) || null;
+      const nextMarkers = pruneContinueDismissed(rawMarkers.filter((e) => !e || e.key !== markerKey), now);
+      const prevRecord = JSON.parse(JSON.stringify(existing));
+      const nextNamed = named.map((s) => (s && s.id === existing.id ? updated : s));
+      writeOk = await setStoredChecked({ namedSessions: nextNamed, continueDismissed: nextMarkers });
+      if (!writeOk) {
+        setParkError("couldn't save session; tabs were not closed");
+        return false;
+      }
+      const addedCount = addTabs.length;
+      const actionText =
+        addedCount > 0
+          ? `Added ${parkTabsWord(addedCount)} to '${existing.name}'.`
+          : `All ${parkTabsWord(selectedTabs.length)} were already in '${existing.name}'.`;
+      label = `${actionText} Press u to undo.`;
+      undoFn = async () => {
+        const curNamed = await loadNamedSessions();
+        let found = false;
+        const restoredNamed = curNamed.map((s) => {
+          if (s && s.id === prevRecord.id) {
+            found = true;
+            return prevRecord;
+          }
+          return s;
+        });
+        if (!found) restoredNamed.unshift(prevRecord);
+        const curStored = await getStored('continueDismissed');
+        const curMarkers = Array.isArray(curStored.continueDismissed) ? curStored.continueDismissed : [];
+        let nextMarkers = curMarkers.filter((e) => !e || e.key !== markerKey);
+        if (prevMarkerEntry) nextMarkers = [prevMarkerEntry, ...nextMarkers];
+        const ok = await setStoredChecked({
+          namedSessions: restoredNamed,
+          continueDismissed: pruneContinueDismissed(nextMarkers, Date.now())
+        });
+        if (!ok) throw new Error('could not restore session');
+        await recreateParkedTabs(selectedTabs);
+        await refreshContinue();
+      };
+    } else {
+      const name = String(flow.name || flow.requestedName || formatParkedTitle(now)).trim();
+      const record = makeNamedSession({ name, origin: 'park', tabs: selectedTabs, now });
+      if (!record) {
+        setParkError('nothing to park');
+        return false;
+      }
+      const nextNamed = [record, ...named];
+      writeOk = await setStoredChecked({ namedSessions: nextNamed });
+      if (!writeOk) {
+        setParkError("couldn't save session; tabs were not closed");
+        return false;
+      }
+      const requested = String(flow.requestedName || '').trim();
+      label = requested
+        ? `Parked ${parkTabsWord(selectedTabs.length)} as '${record.name}'. Press u to undo.`
+        : `Parked ${parkTabsWord(selectedTabs.length)}. Press u to undo.`;
+      undoFn = async () => {
+        const curNamed = await loadNamedSessions();
+        const next = curNamed.filter((s) => s && s.id !== record.id);
+        const ok = await setStoredChecked({ namedSessions: next });
+        if (!ok) throw new Error('could not restore session');
+        await recreateParkedTabs(selectedTabs);
+        await refreshContinue();
+      };
+    }
+
+    await markOwnClosedTabs(selectedTabs);
+    const closed = await closeParkTabs(selectedTabs);
+    if (closed < selectedTabs.length) {
+      label = `${label.replace(/ Press u to undo\.$/, '')} Closed ${closed} of ${selectedTabs.length} tabs. Press u to undo.`;
+    }
+    setState({ parkFlow: null });
+    releaseParkDialogFocus();
+    await refreshContinue();
+    armUndo({ label, undoFn });
+    return true;
+  } finally {
+    parkConfirmBusy = false;
+  }
+}
+
+let legacyParkMigrationPromise = null;
+
+export function migrateLegacyUnnamedParks() {
+  if (!legacyParkMigrationPromise) {
+    legacyParkMigrationPromise = doMigrateLegacyUnnamedParks().catch(() => 0);
+  }
+  return legacyParkMigrationPromise;
+}
+
+async function doMigrateLegacyUnnamedParks() {
+  const storedSwept = await getStored('swept');
+  const sweptRaw = Array.isArray(storedSwept.swept) ? storedSwept.swept : [];
+  const legacy = sweptRaw.filter(
+    (s) => s && typeof s.title === 'string' && PARKED_TITLE_RE.test(s.title) && Array.isArray(s.tabs) && s.tabs.length
+  );
+  if (!legacy.length) return 0;
+  const named = await loadNamedSessions();
+  const existingIds = new Set(named.map((s) => s.id));
+  const converted = [];
+  for (const s of legacy) {
+    if (existingIds.has(s.id)) continue;
+    const tabs = parkSnapshot(s.tabs).map((t) => ({ url: t.url, title: t.title, ...(t.favIconUrl ? { favIconUrl: t.favIconUrl } : {}) }));
+    if (!tabs.length) continue;
+    const createdAt = Number.isFinite(s.createdAt) && s.createdAt > 0 ? s.createdAt : Date.now();
+    converted.push({
+      id: String(s.id),
+      name: s.title,
+      origin: 'park',
+      createdAt,
+      savedAt: Number.isFinite(s.savedAt) && s.savedAt > 0 ? s.savedAt : createdAt,
+      lastTouchedAt: Number.isFinite(s.lastTouchedAt) && s.lastTouchedAt > 0 ? s.lastTouchedAt : createdAt,
+      tabs
+    });
+    existingIds.add(String(s.id));
+  }
+  if (!converted.length) return 0;
+  const legacySet = new Set(legacy);
+  const remaining = sweptRaw.filter((s) => !legacySet.has(s));
+  const ok = await setStoredChecked({ namedSessions: [...converted, ...named], swept: remaining });
+  return ok ? converted.length : 0;
+}
+
+export async function openNamedSessionTab(id, url) {
+  if (!url) return false;
+  const list = await loadNamedSessions();
+  const record = list.find((s) => s && s.id === id);
+  if (!record) return false;
+  const tab = (record.tabs || []).find((t) => t && t.url === url);
+  if (!tab) return false;
+  const context = await currentTabContext();
+  try {
+    const props = { url: tab.url, active: true };
+    if (context.windowId != null) props.windowId = context.windowId;
+    await browser.tabs.create(props);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function saveNamedSession(rawName = '') {
@@ -816,7 +1192,7 @@ export async function saveNamedSession(rawName = '') {
   }
   const named = await loadNamedSessions();
   if (named.length >= MAX_NAMED_SESSIONS) {
-    showToast(`named session limit reached (${MAX_NAMED_SESSIONS})`);
+    showToast(`saved session limit reached (${MAX_NAMED_SESSIONS}); nothing was saved`);
     return null;
   }
   const record = makeNamedSession({ name, origin: 'save', tabs: snapshotTabs(candidates), now: Date.now() });
@@ -824,9 +1200,13 @@ export async function saveNamedSession(rawName = '') {
     showToast('nothing to save');
     return null;
   }
-  await setStored({ namedSessions: [record, ...named] });
+  const ok = await setStoredChecked({ namedSessions: [record, ...named] });
+  if (!ok) {
+    showToast("couldn't save session; nothing was saved");
+    return null;
+  }
   await refreshContinue();
-  showToast(`saved ${record.tabs.length} ${record.tabs.length === 1 ? 'tab' : 'tabs'} as '${name}'`);
+  showToast(`Saved ${parkTabsWord(record.tabs.length)} as '${name}'.`);
   return record;
 }
 
@@ -905,6 +1285,26 @@ export async function restoreSlot(index) {
   }
   if (slot.kind === 'closed') {
     if (!slot.sessionId) return; // painted from cache, not hydrated yet
+    if (slot.manualRestore) {
+      if (!Array.isArray(slot.tabs) || !slot.tabs.length) {
+        await refreshContinue();
+        return;
+      }
+      const context = await currentTabContext();
+      for (let i = 0; i < slot.tabs.length; i++) {
+        const tab = slot.tabs[i];
+        if (!tab || !tab.url) continue;
+        const props = { url: tab.url, active: i === 0 };
+        if (context.windowId != null) props.windowId = context.windowId;
+        try {
+          await browser.tabs.create(props);
+        } catch {
+          // Skip tabs that can no longer be opened.
+        }
+      }
+      await refreshContinue();
+      return;
+    }
     try {
       await browser.sessions.restore(slot.sessionId);
     } catch {
@@ -1026,15 +1426,27 @@ export async function initSessions() {
   registerCommand({
     name: 'park',
     usage: '/park [name]',
-    description: 'Close unpinned tabs into a session (named park shows in Continue)',
+    description: 'Pick tabs to close into a saved session (or preview parking all as <name>)',
     takesArg: true,
-    preview: (arg) => (String(arg ?? '').trim() ? `park as '${String(arg).trim()}'` : '/park [name]'),
-    run: (arg) => parkTabs(arg)
+    preview: (arg) => (String(arg ?? '').trim() ? `park as '${String(arg).trim()}'` : '/park'),
+    run: (arg) => {
+      const name = String(arg ?? '').trim();
+      return name ? openParkPreviewForName(name) : openParkPicker();
+    }
+  });
+  registerKey({
+    id: 'park',
+    key: 'p',
+    display: 'space p',
+    label: 'Pick tabs to park into a saved session',
+    group: 'Tabs',
+    mode: 'leader',
+    run: () => openParkPicker()
   });
   registerKey({
     id: 'cmd-park',
     display: '/park',
-    label: 'Close unpinned tabs into a session (Continue)',
+    label: 'Pick tabs to close into a saved session',
     group: 'Slash commands',
     mode: 'command'
   });
@@ -1058,5 +1470,6 @@ export async function initSessions() {
     if (document.hasFocus()) refreshContinue();
   });
 
+  await migrateLegacyUnnamedParks();
   await refreshContinue();
 }
