@@ -1208,6 +1208,7 @@ export async function resetAllData() {
         'readArchive',
         'readLaterEpoch',
         'ownClosed',
+        'continueDismissed',
         'newsCache',
         KEEP_AFTER_OPEN_MIGRATION_KEY
       ])

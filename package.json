@@ -11,6 +11,7 @@
     "probe": "node tools/firefox-probes/probe73.mjs",
     "probe:saved": "node tools/firefox-probes/probe74.mjs",
     "probe:parked": "node tools/firefox-probes/probe75.mjs",
+    "probe:continue": "node tools/firefox-probes/probe76.mjs",
     "fixture": "node tools/firefox-probes/localserver.mjs",
     "icons": "node tools/firefox-probes/icon-shots.mjs"
   },

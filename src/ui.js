@@ -2,7 +2,7 @@ import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
-import { restoreSlot, relativeTime, removeNamedSession, restoreNamedSession, renameNamedSession, setNamedPin, CONTINUE_SLOTS } from './sessions.js';
+import { restoreSlot, dismissContinueSlot, relativeTime, removeNamedSession, restoreNamedSession, renameNamedSession, setNamedPin, CONTINUE_SLOTS } from './sessions.js';
 import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
@@ -227,6 +227,8 @@ function renderContinue(state) {
   slots.forEach((slot, index) => {
     const slotNo = Number.isInteger(slot.slot) ? slot.slot : index + 1;
     const pinned = slot.kind === 'named' && slot.pinnedSlot ? slot.pinnedSlot : 0;
+    const row = make('div', 'slot-row');
+    row.dataset.slot = String(slotNo);
     const btn = make('button', 'slot');
     btn.type = 'button';
     btn.dataset.slot = String(slotNo);
@@ -246,7 +248,13 @@ function renderContinue(state) {
     }
     btn.append(make('span', 'slot-gap'), make('span', 'slot-meta', slot.meta));
     btn.addEventListener('click', () => restoreSlot(slotNo - 1));
-    list.append(btn);
+    const dismiss = make('button', 'slot-dismiss', '\u00d7');
+    dismiss.type = 'button';
+    dismiss.title = `remove ${slot.title} from Continue`;
+    dismiss.setAttribute('aria-label', `Remove ${slot.title} from Continue`);
+    dismiss.addEventListener('click', () => dismissContinueSlot(slotNo - 1));
+    row.append(btn, dismiss);
+    list.append(row);
   });
   frag.append(list);
   body.replaceChildren(frag);

@@ -554,13 +554,21 @@ body.palette-open .hints {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.018);
 }
 
+.slot-row {
+  position: relative;
+}
+
+.slot-row + .slot-row {
+  border-top: 1px solid var(--line);
+}
+
 .slot {
   display: flex;
   align-items: center;
   gap: calc(15px * var(--ui-font-scale));
   width: 100%;
   height: calc(62px * var(--ui-font-scale));
-  padding: 0 calc(20px * var(--ui-font-scale));
+  padding: 0 calc(52px * var(--ui-font-scale)) 0 calc(20px * var(--ui-font-scale));
   border: 0;
   background: transparent;
   color: var(--text);
@@ -570,12 +578,43 @@ body.palette-open .hints {
   transition: background-color 120ms ease;
 }
 
-.slot + .slot {
-  border-top: 1px solid var(--line);
+.slot:hover,
+.slot-row:hover .slot {
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
 }
 
-.slot:hover {
-  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+.slot-dismiss {
+  position: absolute;
+  top: 50%;
+  right: calc(12px * var(--ui-font-scale));
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28px * var(--ui-font-scale));
+  height: calc(28px * var(--ui-font-scale));
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: calc(18px * var(--ui-font-scale));
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.72;
+  transform: translateY(-50%);
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.slot-dismiss:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  opacity: 1;
+}
+
+.slot-dismiss:focus-visible {
+  opacity: 1;
 }
 
 .slot .keycap {
@@ -1632,7 +1671,11 @@ body.palette-open .hints {
 
   .slot {
     gap: 10px;
-    padding: 0 14px;
+    padding: 0 calc(46px * var(--ui-font-scale)) 0 14px;
+  }
+
+  .slot-dismiss {
+    right: 8px;
   }
 
   .slot .keycap {

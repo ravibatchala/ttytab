@@ -11,7 +11,14 @@ import { normalizeLinkUrl } from './links.js';
 import { normalizeUrl } from './tabdebt.js';
 import { currentTabContext } from './recents.js';
 import { armUndo, undoLast, hasPendingUndo } from './undo.js';
-import { refreshContinue, restoreSwept, setSnoozedRestorer } from './sessions.js';
+import {
+  refreshContinue,
+  restoreSwept,
+  setSnoozedRestorer,
+  setSnoozedDismisser,
+  markContinueDismissed,
+  clearContinueDismissed
+} from './sessions.js';
 import {
   reviewDaysFor,
   summarizeReadLater,
@@ -414,6 +421,40 @@ function focusDrawerControl(kind = null, id = null) {
   return false;
 }
 
+// Continue's snoozed card dismissed with the row cross: clear the snooze and
+// reset the read-later timer while keeping the item saved. A swept reminder
+// also gets a Continue dismissal marker so clearing its snooze does not turn
+// it into a regular swept Continue row. Returns an undo function restoring the
+// exact previous snooze/touch fields (and removing that marker).
+export async function dismissSnoozedReminder(slot) {
+  const kind = slot && slot.sourceKind === 'swept' ? 'swept' : 'page';
+  const id = slot && slot.id;
+  if (!id) return null;
+  const st = getState();
+  const item = findLifecycleItem(kind, id);
+  if (!item) return null;
+  const previous = { ...item };
+  const now = Date.now();
+  const res = keepReadLaterItem(st.savedPages || [], st.swept || [], kind, id, now);
+  if (!res.changed) return null;
+  const markerKey = kind === 'swept' ? `swept:${String(id)}` : '';
+  if (markerKey) await markContinueDismissed(markerKey, now);
+  await persistLists(res.savedPages, res.swept);
+  return async () => {
+    const cur = getState();
+    const pages = (cur.savedPages || []).map((p) =>
+      kind === 'page' && p && p.id === id ? { ...p, lastTouchedAt: previous.lastTouchedAt, snoozedUntil: previous.snoozedUntil } : p
+    );
+    const swept = (cur.swept || []).map((s) =>
+      kind === 'swept' && s && s.id === id ? { ...s, lastTouchedAt: previous.lastTouchedAt, snoozedUntil: previous.snoozedUntil } : s
+    );
+    await setStored({ savedPages: pages, swept });
+    setState({ savedPages: pages, swept });
+    if (markerKey) await clearContinueDismissed(markerKey);
+    await refreshContinue();
+  };
+}
+
 export function toggleDrawer(open, opts = {}) {
   const next = open == null ? !getState().drawerOpen : Boolean(open);
   if (!next) {
@@ -523,6 +564,7 @@ export function initReadLater() {
 
   setDrawerKeyHandler(onDrawerKey);
   setSnoozedRestorer(restoreSnoozed);
+  setSnoozedDismisser(dismissSnoozedReminder);
 
   registerCommand({
     name: 'read',

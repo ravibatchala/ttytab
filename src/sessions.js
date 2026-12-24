@@ -297,9 +297,44 @@ function decorateSlot(candidate, now) {
   };
 }
 
+const CONTINUE_DISMISS_RETENTION_MS = 30 * DAY;
+const CONTINUE_DISMISS_MAX = 100;
+
+// Locally dismissed Continue rows, newest first, kept for 30 days / max 100.
+// Keys are `closed:<sessionId>`, `swept:<id>` or `named:<id>`. Closed entries
+// are only hidden here; Firefox's own recently-closed menu is untouched.
+export function pruneContinueDismissed(list, now = Date.now()) {
+  const cutoff = now - CONTINUE_DISMISS_RETENTION_MS;
+  const entries = (Array.isArray(list) ? list : [])
+    .filter(
+      (entry) =>
+        entry &&
+        typeof entry.key === 'string' &&
+        entry.key &&
+        Number.isFinite(entry.at) &&
+        entry.at > 0 &&
+        entry.at >= cutoff
+    )
+    .sort((a, b) => b.at - a.at);
+  const seen = new Set();
+  const out = [];
+  for (const entry of entries) {
+    if (seen.has(entry.key)) continue;
+    seen.add(entry.key);
+    out.push({ key: entry.key, at: entry.at });
+    if (out.length >= CONTINUE_DISMISS_MAX) break;
+  }
+  return out;
+}
+
 // recentClosed comes straight from sessions.getRecentlyClosed; swept from storage.
 export function buildContinue(recentClosed = [], swept = [], now = Date.now(), limit = 3, options = {}) {
   const extensionUrl = typeof options === 'string' ? options : options?.extensionUrl || '';
+  const dismissedKeys = new Set(
+    (Array.isArray(options?.dismissed) ? options.dismissed : [])
+      .map((entry) => (typeof entry === 'string' ? entry : entry && entry.key))
+      .filter(Boolean)
+  );
   const multi = [];
   const singles = [];
 
@@ -350,6 +385,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
       if (isOwnCloseEntry(tabs, time)) continue;
       const sessionId = s.window.sessionId || s.id;
       if (!sessionId) continue;
+      if (dismissedKeys.has(`closed:${String(sessionId)}`)) continue;
       const candidate = { kind: 'closed', id: String(sessionId), tabs, time };
       if (tabs.length >= 2) multi.push(candidate);
       else singles.push(candidate);
@@ -359,6 +395,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
       if (isOwnCloseEntry(tabs, time)) continue;
       const sessionId = s.tab.sessionId || s.id;
       if (!sessionId) continue;
+      if (dismissedKeys.has(`closed:${String(sessionId)}`)) continue;
       singles.push({ kind: 'closed', id: String(sessionId), tabs, time });
     }
   }
@@ -368,6 +405,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   if (multi.length < 3) candidates.push(...singles);
   for (const s of swept) {
     if (!s || !Array.isArray(s.tabs)) continue;
+    if (dismissedKeys.has(`swept:${String(s.id)}`)) continue;
     const tabs = withoutOwnPages(s.tabs, extensionUrl);
     if (!tabs.length) continue;
     // A snooze marker in the past means the snooze is due: the item wakes up
@@ -395,6 +433,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   const pinnedBySlot = new Map();
   for (const s of Array.isArray(options.namedSessions) ? options.namedSessions : []) {
     if (!s || !Array.isArray(s.tabs)) continue;
+    if (dismissedKeys.has(`named:${String(s.id)}`)) continue;
     const slot = Number.isInteger(s.pinnedSlot) && CONTINUE_SLOTS.includes(s.pinnedSlot) ? s.pinnedSlot : 0;
     const restored = Number.isFinite(s.lastRestoredAt) && s.lastRestoredAt > 0;
     if (!slot && (s.origin !== 'park' || restored)) continue;
@@ -492,6 +531,28 @@ export async function loadOwnClosed(now = Date.now()) {
     .filter((entry) => entry.urls.length);
 }
 
+export async function loadContinueDismissed(now = Date.now()) {
+  const stored = await getStored('continueDismissed');
+  return pruneContinueDismissed(stored.continueDismissed, now);
+}
+
+export async function markContinueDismissed(key, at = Date.now()) {
+  if (typeof key !== 'string' || !key) return false;
+  const stored = await getStored('continueDismissed');
+  const list = Array.isArray(stored.continueDismissed) ? stored.continueDismissed : [];
+  await setStored({ continueDismissed: pruneContinueDismissed([{ key, at }, ...list], at) });
+  return true;
+}
+
+export async function clearContinueDismissed(key) {
+  if (typeof key !== 'string' || !key) return false;
+  const stored = await getStored('continueDismissed');
+  const list = Array.isArray(stored.continueDismissed) ? stored.continueDismissed : [];
+  const next = pruneContinueDismissed(list.filter((entry) => entry && entry.key !== key));
+  await setStored({ continueDismissed: next });
+  return true;
+}
+
 export async function loadSwept() {
   const { max, retentionDays } = configLimits();
   const stored = await getStored('swept');
@@ -510,12 +571,14 @@ export async function refreshContinue() {
   const swept = await loadSwept();
   const namedSessions = await loadNamedSessions();
   const ownClosed = await loadOwnClosed();
+  const dismissed = await loadContinueDismissed();
   const st = getState();
   const slots = buildContinue(recent, swept, Date.now(), 3, {
     extensionUrl: runtimeNewTabUrl(),
     savedPages: Array.isArray(st.savedPages) ? st.savedPages : [],
     namedSessions,
     ownClosed,
+    dismissed,
     reviewDays: reviewDaysFor(st.config)
   });
   setState({ continueSlots: slots, swept, namedSessions });
@@ -775,6 +838,9 @@ export async function setNamedPin(id, slot = 0) {
   const res = setNamedPinSlot(list, id, slot);
   if (!res.changed) return false;
   await setStored({ namedSessions: res.list });
+  // Pinning a session is an explicit choice to show it in Continue, so it
+  // also clears any earlier "removed from Continue" marker.
+  if (res.slot) await clearContinueDismissed(`named:${String(id)}`);
   await refreshContinue();
   if (res.slot) {
     showToast(`pinned '${res.name}' to slot ${res.slot}${res.replaced ? ` (replaced '${res.replaced}')` : ''}`);
@@ -813,6 +879,14 @@ export function setSnoozedRestorer(fn) {
   snoozedRestorer = typeof fn === 'function' ? fn : null;
 }
 
+// readlater.js plugs in here to dismiss a due snooze card while keeping the
+// item saved (clears snooze/resets timer). Returns an undo function or null.
+let snoozedDismisser = null;
+
+export function setSnoozedDismisser(fn) {
+  snoozedDismisser = typeof fn === 'function' ? fn : null;
+}
+
 export async function restoreSlot(index) {
   const list = getState().continueSlots || [];
   const wanted = Number(index) + 1;
@@ -846,6 +920,92 @@ export async function restoreSlot(index) {
   if (slot.kind === 'swept') {
     await restoreSwept(slot.id);
   }
+}
+
+// Remove one Continue row: closes/swept/named rows get a local dismissal
+// marker (saved data and Firefox's own recent list stay intact); a pinned
+// named session is unpinned as well; a snoozed due reminder is settled in
+// read later without deleting it. Every branch arms unified undo.
+export async function dismissContinueSlot(index) {
+  const list = getState().continueSlots || [];
+  const wanted = Number(index) + 1;
+  const slot = list.find((s) => s && Number(s.slot) === wanted) || list[index];
+  if (!slot) return false;
+
+  if (slot.kind === 'snoozed') {
+    if (!snoozedDismisser) return false;
+    let undoItem = null;
+    try {
+      undoItem = await snoozedDismisser(slot);
+    } catch {
+      undoItem = null;
+    }
+    if (typeof undoItem !== 'function') {
+      await refreshContinue();
+      return false;
+    }
+    armUndo({
+      label: 'removed from Continue',
+      undoFn: async () => {
+        await undoItem();
+        await refreshContinue();
+      }
+    });
+    return true;
+  }
+
+  let key = '';
+  let prevPin = 0;
+  const now = Date.now();
+  if (slot.kind === 'closed') {
+    if (!slot.sessionId) return false;
+    key = `closed:${String(slot.sessionId)}`;
+  } else if (slot.kind === 'swept') {
+    if (!slot.id) return false;
+    key = `swept:${String(slot.id)}`;
+  } else if (slot.kind === 'named') {
+    if (!slot.id) return false;
+    const id = String(slot.id);
+    const named = await loadNamedSessions();
+    const target = named.find((s) => s && s.id === id);
+    if (!target) {
+      await refreshContinue();
+      return false;
+    }
+    prevPin = target.pinnedSlot || 0;
+    if (prevPin) {
+      const unpinned = named.map((s) => {
+        if (!s || s.id !== id) return s;
+        const { pinnedSlot: _pinnedSlot, ...rest } = s;
+        return rest;
+      });
+      await setStored({ namedSessions: unpinned });
+    }
+    key = `named:${id}`;
+  } else {
+    return false;
+  }
+
+  await markContinueDismissed(key, now);
+  await refreshContinue();
+  armUndo({
+    label: 'removed from Continue',
+    undoFn: async () => {
+      await clearContinueDismissed(key);
+      if (prevPin) {
+        const cur = await loadNamedSessions();
+        const id = key.slice('named:'.length);
+        const occupied = cur.some((s) => s && s.id !== id && s.pinnedSlot === prevPin);
+        if (!occupied) {
+          await setStored({
+            namedSessions: cur.map((s) => (s && s.id === id ? { ...s, pinnedSlot: prevPin } : s))
+          });
+        }
+      }
+      await refreshContinue();
+    }
+  });
+  return true;
 }
 
 export function sessionKeymapEntries() {

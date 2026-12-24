@@ -6,6 +6,7 @@ import {
   slotTitle,
   pruneSwept,
   buildContinue,
+  pruneContinueDismissed,
   formatParkedTitle,
   makeNamedSession,
   normalizeNamedSession,
@@ -434,4 +435,44 @@ test('reopened unpinned parked sessions leave Continue but stay saved; pinned st
   assert.equal(slots[0].id, 'work');
   assert.equal(slots[0].slot, 2);
   assert.equal(slots[0].pinnedSlot, 2);
+});
+
+
+test('dismissed Continue keys hide closed, swept and named rows without touching data', () => {
+  const recent = [
+    { id: 'w1', lastModified: now - 1000, window: { sessionId: 'win-1', tabs: [{ url: 'https://a.example' }, { url: 'https://b.example' }] } },
+    { id: 't1', lastModified: now - 2000, tab: { sessionId: 'tab-1', url: 'https://c.example' } }
+  ];
+  const swept = [{ id: 'sw', createdAt: now - 3000, tabs: [{ url: 'https://sw.example', title: 'SW' }] }];
+  const named = [{ ...makeNamedSession({ name: 'Work', origin: 'park', now: now - 4000, tabs: [{ url: 'https://w.example', title: 'W' }] }), id: 'n1' }];
+  const all = buildContinue([recent[0]], swept, now, 3, { namedSessions: named });
+  assert.deepEqual(all.map((s) => s.id || s.sessionId), ['win-1', 'sw', 'n1']);
+
+  const dismissed = [
+    { key: 'closed:win-1', at: now },
+    { key: 'swept:sw', at: now },
+    { key: 'named:n1', at: now }
+  ];
+  assert.deepEqual(buildContinue([recent[0]], swept, now, 3, { namedSessions: named, dismissed }), []);
+
+  // Closed single tabs and snoozed swept reminders honor the same keys.
+  const tabOnly = buildContinue([recent[1]], [], now, 3, { dismissed: [{ key: 'closed:tab-1', at: now }] });
+  assert.deepEqual(tabOnly, []);
+  const snoozedSwept = [{ ...swept[0], snoozedUntil: now - 1, lastTouchedAt: now - 20 * D }];
+  const woke = buildContinue([], snoozedSwept, now, 3, {});
+  assert.equal(woke[0].kind, 'snoozed');
+  assert.deepEqual(buildContinue([], snoozedSwept, now, 3, { dismissed: [{ key: 'swept:sw', at: now }] }), []);
+});
+
+test('dismissed markers prune by age and keep newest unique keys up to 100', () => {
+  const old = { key: 'closed:old', at: now - 31 * D };
+  const fresh = { key: 'closed:new', at: now },
+    newer = { key: 'named:x', at: now - 1000 };
+  const pruned = pruneContinueDismissed([old, fresh, { key: '', at: now }, { key: 'x', at: 'bad' }, newer, fresh], now);
+  assert.deepEqual(pruned.map((e) => e.key), ['closed:new', 'named:x']);
+  const many = Array.from({ length: 120 }, (_, i) => ({ key: `closed:k${i}`, at: now - i * 1000 }));
+  const capped = pruneContinueDismissed(many, now);
+  assert.equal(capped.length, 100);
+  assert.equal(capped[0].key, 'closed:k0');
+  assert.equal(capped[99].key, 'closed:k99');
 });
