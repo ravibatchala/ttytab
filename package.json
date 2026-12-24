@@ -9,6 +9,7 @@
     "build": "web-ext build",
     "start": "web-ext run",
     "probe": "node tools/firefox-probes/probe73.mjs",
+    "probe:saved": "node tools/firefox-probes/probe74.mjs",
     "fixture": "node tools/firefox-probes/localserver.mjs",
     "icons": "node tools/firefox-probes/icon-shots.mjs"
   },

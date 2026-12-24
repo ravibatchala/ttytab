@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readLaterCount, readLaterSummary, sweptTabCount } from '../src/readlater.js';
+import { readLaterCount, readLaterSummary, savedSummary, sweptTabCount } from '../src/readlater.js';
 import {
   DAY,
   DEFAULT_REVIEW_DAYS,
@@ -13,6 +13,7 @@ import {
   isSnoozeDue,
   partitionReadLater,
   summarizeReadLater,
+  summarizeSaved,
   dueReadLaterItems,
   keepReadLaterItem,
   touchReadLaterItem,
@@ -358,4 +359,40 @@ test('dropping undo restores only dropped items and keeps newer additions', () =
   assert.deepEqual(due.swept.map((s) => s.id), ['s1', 's2']);
   const afterNew = restoreDroppedItems([], [s3], [{ kind: 'swept', index: 0, item: s1 }]);
   assert.deepEqual(afterNew.swept.map((s) => s.id), ['s1', 's3']);
+});
+
+
+test('saved summary counts visible sessions, pages and swept rows with read-later due', () => {
+  const pages = [
+    { id: 'p1', lastTouchedAt: now - DAY_MS },
+    { id: 'p2', lastTouchedAt: now - 20 * DAY_MS, snoozedUntil: now + DAY_MS },
+    { id: 'p3', lastTouchedAt: now - 15 * DAY_MS }
+  ];
+  const swept = [
+    { id: 's1', tabs: [{}, {}, {}], lastTouchedAt: now - DAY_MS },
+    { id: 's2', tabs: [{}], lastTouchedAt: now - 20 * DAY_MS, snoozedUntil: now + DAY_MS }
+  ];
+  const named = [{ id: 'n1', name: 'Work' }, { id: 'n2', name: 'Notes' }];
+  const sum = summarizeSaved(pages, swept, named, now, 14);
+  assert.deepEqual(sum, { count: 5, sessions: 2, readLater: 3, pages: 2, swept: 1, due: 1 });
+  assert.deepEqual(
+    savedSummary({ savedPages: pages, swept, namedSessions: named, config: { readLaterReviewDays: 14 } }, now),
+    sum
+  );
+  assert.deepEqual(summarizeSaved([], [], [{ id: 'n1' }], now, 14), {
+    count: 1,
+    sessions: 1,
+    readLater: 0,
+    pages: 0,
+    swept: 0,
+    due: 0
+  });
+  assert.deepEqual(summarizeSaved([], [], [], now, 14), {
+    count: 0,
+    sessions: 0,
+    readLater: 0,
+    pages: 0,
+    swept: 0,
+    due: 0
+  });
 });

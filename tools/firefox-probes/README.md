@@ -34,6 +34,7 @@ temporary add-on, and prints a JSON line (`probeNN {...}`) to stdout.
 | `probe70.mjs` | `/read <url>` keeps query strings; `Shift+Enter` on an unmatched web row opens a new foreground search tab and closes the old new-tab page. |
 | `probe71.mjs`, `probe72.mjs` | New tabs created as inactive `about:blank` receive `browser.search.search({ query, tabId })` without the new-tab override racing navigation. |
 | `probe73.mjs` | Continue source tags (`parked`, `swept`, `closed`), named-session inline rename (Enter/Esc), `Alt`+hotkey and `Alt`+click background quick links, `?` overlay hint, and the one-time `keepAfterOpening` default migration (`true` once, later explicit `false` respected). |
+| `probe74.mjs` | Saved dock and counts: footer `saved (N)` matches visible rows (sessions + saved pages + swept sessions), only named sessions show no due strip and no `read later (0)`, fixed header/due with internal `.drawer-body` scrolling, footer/page stay put on opening at 1600×~1001 and 1400×~799, scroll survives item removal, archive/back reset scroll, due rows add `· D due` and fixed due actions. Run with `npm run probe:saved`. |
 | `localserver.mjs` | Tiny fixture server at `http://127.0.0.1:8791` used by the probes for local tabs/bookmarks/history; start with `npm run fixture`. |
 | `icon-shots.mjs` | Regenerates the six `docs/icon-*.png` dark/light screenshots (2560×1566 chrome-context captures: tab strip, vertical-tabs sidebar, `about:addons` Extensions card). Run with `npm run icons` after a build. |
 

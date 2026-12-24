@@ -17,7 +17,7 @@ export function isAssignableHotkey(key) {
   return /^[a-z0-9]$/.test(k) && !isReservedKey(k);
 }
 
-const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Focus', 'Read later', 'View', 'Quick links'];
+const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Focus', 'Saved', 'View', 'Quick links'];
 
 const registry = [
   {
@@ -203,7 +203,7 @@ function onKeyDown(event) {
     return;
   }
 
-  // Focus inside the read-later drawer: k/x/z act on the focused item and
+  // Focus inside the saved drawer: k/x/z act on the focused read-later item and
   // every global hotkey is suppressed so keys cannot act on the page behind.
   if (inDrawer) {
     if (drawerKeyHandler && event.key.length === 1) {

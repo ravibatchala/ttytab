@@ -1,6 +1,7 @@
-// Read later: saved pages and swept sessions with review dates, snoozing and
-// an archive. Pure lifecycle rules live in readlater-core.js; this module
-// owns storage, actions, the drawer key handler and the slash commands.
+// Saved library: read-later pages and swept sessions (with review dates,
+// snoozing and an archive) plus named sessions in the same drawer. Pure
+// lifecycle rules live in readlater-core.js; this module owns storage,
+// actions, the drawer key handler and the slash commands.
 
 import { getState, setState, showToast, subscribe } from './state.js';
 import { registerKey, setDrawerKeyHandler } from './keys.js';
@@ -14,6 +15,7 @@ import { refreshContinue, restoreSwept, setSnoozedRestorer } from './sessions.js
 import {
   reviewDaysFor,
   summarizeReadLater,
+  summarizeSaved,
   dueReadLaterItems,
   partitionReadLater,
   keepReadLaterItem,
@@ -34,6 +36,7 @@ export {
   isSnoozeDue,
   dueReadLaterItems,
   summarizeReadLater,
+  summarizeSaved,
   snoozePresets,
   snoozeUntil,
   formatWake
@@ -47,7 +50,7 @@ export function sweptTabCount(swept = []) {
   );
 }
 
-// Footer count and due count, evaluated at render time.
+// Read-later tab weight and due count, evaluated at render time.
 export function readLaterSummary(state, now = Date.now()) {
   return summarizeReadLater(
     state?.savedPages || [],
@@ -59,6 +62,18 @@ export function readLaterSummary(state, now = Date.now()) {
 
 export function readLaterCount(state, now = Date.now()) {
   return readLaterSummary(state, now).count;
+}
+
+// Footer count for the saved library: named sessions plus visible saved pages
+// and swept sessions, with read-later due count alongside it.
+export function savedSummary(state, now = Date.now()) {
+  return summarizeSaved(
+    state?.savedPages || [],
+    state?.swept || [],
+    state?.namedSessions || [],
+    now,
+    reviewDaysFor(state?.config)
+  );
 }
 
 async function readLaterEpoch() {
@@ -459,8 +474,8 @@ export function initReadLater() {
     id: 'readlater',
     key: 'l',
     display: 'l',
-    label: 'Toggle read later',
-    group: 'Read later',
+    label: 'Toggle saved library',
+    group: 'Saved',
     mode: 'normal',
     run: () => toggleDrawer()
   });
@@ -469,8 +484,8 @@ export function initReadLater() {
     key: 'k',
     display: 'k',
     label: 'Keep the focused read-later item (resets its review timer)',
-    note: 'in the drawer',
-    group: 'Read later',
+    note: 'in the saved drawer',
+    group: 'Saved',
     mode: 'drawer'
   });
   registerKey({
@@ -478,8 +493,8 @@ export function initReadLater() {
     key: 'x',
     display: 'x',
     label: 'Drop the focused read-later item (undo with u)',
-    note: 'in the drawer',
-    group: 'Read later',
+    note: 'in the saved drawer',
+    group: 'Saved',
     mode: 'drawer'
   });
   registerKey({
@@ -487,14 +502,14 @@ export function initReadLater() {
     key: 'z',
     display: 'z',
     label: 'Snooze the focused read-later item until tomorrow 8am',
-    note: 'in the drawer',
-    group: 'Read later',
+    note: 'in the saved drawer',
+    group: 'Saved',
     mode: 'drawer'
   });
   registerKey({
     id: 'cmd-read',
     display: '/read',
-    label: 'Open read later, save a URL or show the archive',
+    label: 'Open saved items, save a URL or show the read-later archive',
     group: 'Slash commands',
     mode: 'command'
   });
@@ -512,7 +527,7 @@ export function initReadLater() {
   registerCommand({
     name: 'read',
     usage: '/read [url|archive]',
-    description: 'Open read later, show /read archive, or save a page with /read <url>',
+    description: 'Open saved, show the read-later archive, or save a page with /read <url>',
     takesArg: true,
     run: async (arg) => {
       const a = String(arg ?? '').trim();

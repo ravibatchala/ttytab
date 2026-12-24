@@ -9,7 +9,7 @@ import { openLink, requestAddLink, quickLinkParts } from './links.js';
 import { registerKey, openKeysOverlay } from './keys.js';
 import { getStored, setStored, writeCache, hintRowVisible } from './storage.js';
 import {
-  readLaterSummary,
+  savedSummary,
   toggleDrawer,
   removeArchived,
   keepReadLater,
@@ -486,10 +486,10 @@ let lastFootSig = '';
 function renderFooter(state) {
   if (!els.footLeft) return;
   const c = state.counts || { tabs: 0, stale: 0, dupes: 0 };
-  const readLaterInfo = readLaterSummary(state);
-  const readLater = readLaterInfo.count;
-  const due = readLaterInfo.due;
-  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, state.today, state.todayEditing, readLater, due]);
+  const savedInfo = savedSummary(state);
+  const savedCount = savedInfo.count;
+  const due = savedInfo.due;
+  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, state.today, state.todayEditing, savedCount, due]);
   if (sig === lastFootSig) return;
   lastFootSig = sig;
 
@@ -547,8 +547,11 @@ function renderFooter(state) {
 
     const readBtn = make('button', 'keybtn');
     readBtn.type = 'button';
-    readBtn.setAttribute('aria-label', `Toggle read later, key l, ${readLater} items${due ? `, ${due} due` : ''}`);
-    readBtn.append(keycap('l'), make('span', 'keytext', `read later (${readLater})`));
+    readBtn.setAttribute(
+      'aria-label',
+      `Toggle saved, key l, ${savedCount} ${savedCount === 1 ? 'entry' : 'entries'}${due ? `, ${due} due` : ''}`
+    );
+    readBtn.append(keycap('l'), make('span', 'keytext', `saved (${savedCount})`));
     // The due suffix is dim and only appears while something is due.
     if (due > 0) readBtn.append(make('span', 'foot-due', ` \u00b7 ${due} due`));
     readBtn.addEventListener('click', () => toggleDrawer());
@@ -572,7 +575,7 @@ function renderFooter(state) {
   }
 }
 
-// --- read later drawer ----------------------------------------------------
+// --- saved drawer (sessions + read later) ---------------------------------
 
 let drawerSig = '';
 let editingSessionId = null;
@@ -628,8 +631,11 @@ function appendLifecycleActions(row, kind, item, status, now) {
   row.append(actions);
 }
 
+let drawerRenderedMode = 'active';
+
 function renderDrawer(state) {
   if (!els.drawer) return;
+  const wasOpen = !els.drawer.hidden;
   els.drawer.hidden = !state.drawerOpen;
   if (!state.drawerOpen) return;
 
@@ -642,6 +648,7 @@ function renderDrawer(state) {
   const named = [...(state.namedSessions || [])].sort(
     (a, b) => (a.pinnedSlot || 99) - (b.pinnedSlot || 99) || (b.createdAt || 0) - (a.createdAt || 0)
   );
+  const readLaterRows = swept.length + saved.length;
   const sig = JSON.stringify([
     mode,
     (state.swept || []).map((s) => [s.id, s.title || '', s.createdAt, s.savedAt, s.lastTouchedAt, s.snoozedUntil, s.tabs.length]),
@@ -653,26 +660,34 @@ function renderDrawer(state) {
     reviewDaysFor(state.config),
     Math.floor(now / 60000)
   ]);
-  if (sig === drawerSig) return;
+  const prevBody = els.drawer.querySelector('.drawer-body');
+  if (sig === drawerSig) {
+    if (!wasOpen && prevBody) prevBody.scrollTop = 0;
+    return;
+  }
+  const keepScroll = wasOpen && drawerRenderedMode === mode && prevBody ? prevBody.scrollTop : 0;
   drawerSig = sig;
 
   const frag = document.createDocumentFragment();
   let renameInput = null;
   const head = make('div', 'drawer-head');
-  head.append(make('h2', 'drawer-title', mode === 'archive' ? 'read later \u00b7 archive' : 'read later'));
+  head.append(make('h2', 'drawer-title', mode === 'archive' ? 'saved \u00b7 read later archive' : 'saved'));
   const headActions = make('div', 'drawer-head-actions');
   if (mode === 'archive') {
     const back = make('button', 'drawer-mode', 'back');
     back.type = 'button';
-    back.setAttribute('aria-label', 'Back to read later');
+    back.setAttribute('aria-label', 'Back to saved');
     back.addEventListener('click', () => {
       setState({ drawerMode: 'active' });
     });
     headActions.append(back);
   } else if (archive.length) {
-    const arch = make('button', 'drawer-mode', `archive (${archive.length})`);
+    const arch = make('button', 'drawer-mode', `read later archive (${archive.length})`);
     arch.type = 'button';
-    arch.setAttribute('aria-label', `Show read later archive, ${archive.length} items`);
+    arch.setAttribute(
+      'aria-label',
+      `Show read later archive, ${archive.length} ${archive.length === 1 ? 'item' : 'items'}`
+    );
     arch.addEventListener('click', () => {
       setState({ drawerMode: 'archive' });
     });
@@ -680,227 +695,230 @@ function renderDrawer(state) {
   }
   const close = make('button', 'drawer-close', 'esc');
   close.type = 'button';
-  close.setAttribute('aria-label', 'Close read later');
+  close.setAttribute('aria-label', 'Close saved');
   close.addEventListener('click', () => toggleDrawer(false));
   headActions.append(close);
   head.append(headActions);
   frag.append(head);
 
+  const body = make('div', 'drawer-body');
+  let dueBlock = null;
+
   if (mode === 'archive') {
     if (!archive.length) {
-      frag.append(make('p', 'empty-line', 'archive is empty'));
-      els.drawer.replaceChildren(frag);
-      return;
+      body.append(make('p', 'empty-line', 'archive is empty'));
+    } else {
+      const group = make('section', 'drawer-group');
+      group.append(make('h3', 'drawer-group-title', `archived (${archive.length})`));
+      for (const entry of archive) {
+        const isSwept = entry.kind === 'swept';
+        const n = isSwept && Array.isArray(entry.tabs) ? entry.tabs.length : 0;
+        const label = isSwept ? `swept \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}` : entry.title || entry.url;
+        const row = make('div', 'drawer-item drawer-archived');
+        row.dataset.itemKind = 'archive';
+        row.dataset.itemId = entry.id;
+        const name = make('span', 'drawer-open drawer-static', label);
+        name.title = isSwept ? `${n} ${n === 1 ? 'tab' : 'tabs'} from a swept session` : entry.url;
+        const sub = make('span', 'drawer-sub', `archived ${relativeTime(entry.archivedAt, now)}`);
+        const remove = make('button', 'drawer-remove', 'remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `Remove ${label} from the archive`);
+        remove.addEventListener('click', () => removeArchived(entry.id));
+        row.append(name, sub, remove);
+        group.append(row);
+      }
+      body.append(group);
     }
-    const group = make('section', 'drawer-group');
-    group.append(make('h3', 'drawer-group-title', 'archived'));
-    for (const entry of archive) {
-      const isSwept = entry.kind === 'swept';
-      const n = isSwept && Array.isArray(entry.tabs) ? entry.tabs.length : 0;
-      const label = isSwept ? `swept \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}` : entry.title || entry.url;
-      const row = make('div', 'drawer-item drawer-archived');
-      row.dataset.itemKind = 'archive';
-      row.dataset.itemId = entry.id;
-      const name = make('span', 'drawer-open drawer-static', label);
-      name.title = isSwept ? `${n} ${n === 1 ? 'tab' : 'tabs'} from a swept session` : entry.url;
-      const sub = make('span', 'drawer-sub', `archived ${relativeTime(entry.archivedAt, now)}`);
-      const remove = make('button', 'drawer-remove', 'remove');
-      remove.type = 'button';
-      remove.setAttribute('aria-label', `Remove ${label} from the archive`);
-      remove.addEventListener('click', () => removeArchived(entry.id));
-      row.append(name, sub, remove);
-      group.append(row);
-    }
-    frag.append(group);
-    els.drawer.replaceChildren(frag);
-    return;
-  }
-
-  const reviewDays = reviewDaysFor(state.config);
-  const due = dueReadLaterItems(state.savedPages || [], state.swept || [], now, reviewDays);
-  const dueBlock = make('div', 'drawer-due');
-  if (due.length) {
-    const n = due.length;
-    dueBlock.append(
-      make('span', 'drawer-sub drawer-due-line', `${n} ${n === 1 ? 'item is' : 'items are'} older than ${reviewDays} days`)
-    );
-    const keepAll = make('button', 'drawer-act drawer-due-btn', `keep ${reviewDays} more days`);
-    keepAll.type = 'button';
-    keepAll.setAttribute('aria-label', `Keep due items for ${reviewDays} more days`);
-    keepAll.addEventListener('click', () => keepDueItems());
-    const dropAll = make('button', 'drawer-act drawer-due-btn', 'drop due items');
-    dropAll.type = 'button';
-    dropAll.setAttribute('aria-label', 'Drop all due items, undo with u');
-    dropAll.addEventListener('click', () => dropDueItems());
-    dueBlock.append(keepAll, dropAll);
   } else {
-    dueBlock.append(make('span', 'drawer-sub drawer-due-none', 'nothing due'));
-  }
-  frag.append(dueBlock);
-
-  if (!swept.length && !saved.length && !named.length) {
-    frag.append(make('p', 'empty-line', 'nothing saved yet'));
-    els.drawer.replaceChildren(frag);
-    return;
-  }
-
-  if (named.length) {
-    const group = make('section', 'drawer-group');
-    group.append(make('h3', 'drawer-group-title', 'sessions'));
-    for (const session of named) {
-      const n = Array.isArray(session.tabs) ? session.tabs.length : 0;
-      const row = make('div', 'drawer-item');
-      row.dataset.itemKind = 'namedSession';
-      row.dataset.itemId = session.id;
-      const origin = session.origin === 'park' ? 'parked (closed)' : 'saved (kept open)';
-      const sub = make(
-        'span',
-        'drawer-sub',
-        `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)} \u00b7 ${origin}${session.pinnedSlot ? ` \u00b7 pinned slot ${session.pinnedSlot}` : ''}`
-      );
-      const slotControls = make('span', 'drawer-pin');
-      slotControls.append(make('span', 'drawer-pin-label', 'pin'));
-      for (const slotNo of CONTINUE_SLOTS) {
-        const active = session.pinnedSlot === slotNo;
-        const slotBtn = make('button', `drawer-slot${active ? ' is-active' : ''}`, String(slotNo));
-        slotBtn.type = 'button';
-        slotBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-        slotBtn.setAttribute(
-          'aria-label',
-          active
-            ? `Unpin named session ${session.name} from Continue slot ${slotNo}`
-            : `Pin named session ${session.name} to Continue slot ${slotNo}`
+    const reviewDays = reviewDaysFor(state.config);
+    const due = dueReadLaterItems(state.savedPages || [], state.swept || [], now, reviewDays);
+    if (readLaterRows > 0) {
+      dueBlock = make('div', 'drawer-due');
+      if (due.length) {
+        const n = due.length;
+        dueBlock.append(
+          make('span', 'drawer-sub drawer-due-line', `${n} ${n === 1 ? 'item is' : 'items are'} older than ${reviewDays} days`)
         );
-        slotBtn.title = active ? `unpin from Continue slot ${slotNo}` : `pin to Continue slot ${slotNo}`;
-        slotBtn.addEventListener('click', () => setNamedPin(session.id, active ? 0 : slotNo));
-        slotControls.append(slotBtn);
-      }
-      const remove = make('button', 'drawer-remove', 'remove');
-      remove.type = 'button';
-      remove.setAttribute('aria-label', `Remove named session ${session.name}`);
-      remove.addEventListener('click', () => removeNamedSession(session.id));
-      const rename = make('button', 'drawer-remove drawer-rename', 'rename');
-      rename.type = 'button';
-      rename.setAttribute('aria-label', `Rename named session ${session.name}`);
-      rename.addEventListener('click', () => {
-        editingSessionId = session.id;
-        setState({});
-      });
-      if (editingSessionId === session.id) {
-        const input = make('input', 'drawer-rename-input');
-        input.type = 'text';
-        input.maxLength = 40;
-        input.value = session.name;
-        input.setAttribute('aria-label', `Rename named session ${session.name}`);
-        let done = false;
-        const finish = (cancel) => {
-          if (done) return;
-          done = true;
-          if (!cancel) void renameNamedSession(session.id, input.value);
-          editingSessionId = null;
-          setState({});
-        };
-        input.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            finish(false);
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            finish(true);
-          }
-        });
-        input.addEventListener('blur', () => finish(false));
-        row.append(input, sub, rename, slotControls, remove);
-        renameInput = input;
+        const keepAll = make('button', 'drawer-act drawer-due-btn', `keep ${reviewDays} more days`);
+        keepAll.type = 'button';
+        keepAll.setAttribute('aria-label', `Keep due items for ${reviewDays} more days`);
+        keepAll.addEventListener('click', () => keepDueItems());
+        const dropAll = make('button', 'drawer-act drawer-due-btn', 'drop due items');
+        dropAll.type = 'button';
+        dropAll.setAttribute('aria-label', 'Drop all due items, undo with u');
+        dropAll.addEventListener('click', () => dropDueItems());
+        dueBlock.append(keepAll, dropAll);
       } else {
-        const name = make('button', 'drawer-open', session.name);
-        name.type = 'button';
-        name.title = `Restore ${session.name}`;
-        name.setAttribute('aria-label', `Restore named session ${session.name}`);
-        name.addEventListener('click', () => restoreNamedSession(session.id));
-        row.append(name, sub, rename, slotControls, remove);
-      }
-      group.append(row);
-    }
-    frag.append(group);
-  }
-
-  if (swept.length) {
-    const group = make('section', 'drawer-group');
-    group.append(make('h3', 'drawer-group-title', 'swept sessions'));
-    for (const session of swept) {
-      const n = session.tabs.length;
-      const lifecycle = drawerStatusLine('swept', session, now, reviewDays);
-      const base = session.title
-        ? `${session.title} \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}`
-        : `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'}`;
-      const label = `${base} \u00b7 ${relativeTime(session.createdAt, now)}`;
-      const expanded = expandedSwept.has(session.id);
-
-      const row = make('div', 'drawer-item');
-      row.dataset.itemKind = 'swept';
-      row.dataset.itemId = session.id;
-      const open = make('button', 'drawer-open', label);
-      open.type = 'button';
-      open.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      open.addEventListener('click', () => {
-        if (expandedSwept.has(session.id)) {
-          expandedSwept.delete(session.id);
-        } else {
-          expandedSwept.add(session.id);
-          // Expanding counts as touching the session, so its review timer restarts.
-          touchReadLater('swept', session.id);
-        }
-        drawerSig = '';
-        renderDrawer(getState());
-      });
-      row.append(open);
-      if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
-      appendLifecycleActions(row, 'swept', session, lifecycle.status, now);
-      group.append(row);
-
-      if (expanded && n > 0) {
-        const list = make('ul', 'drawer-tabs');
-        for (const tab of session.tabs) {
-          const li = document.createElement('li');
-          li.className = 'drawer-item';
-          const tabBtn = make('button', 'drawer-open', tab.title || tab.url);
-          tabBtn.type = 'button';
-          tabBtn.title = tab.url;
-          tabBtn.addEventListener('click', () => openSweptTab(session.id, tab.url));
-          li.append(tabBtn);
-          list.append(li);
-        }
-        group.append(list);
-      } else if (expanded) {
-        group.append(make('p', 'empty-line', 'no tabs in this session'));
+        dueBlock.append(make('span', 'drawer-sub drawer-due-none', 'read later \u00b7 nothing due'));
       }
     }
-    frag.append(group);
-  }
 
-  if (saved.length) {
-    const group = make('section', 'drawer-group');
-    group.append(make('h3', 'drawer-group-title', 'saved pages'));
-    for (const page of saved) {
-      const lifecycle = drawerStatusLine('page', page, now, reviewDays);
-      const row = make('div', 'drawer-item');
-      row.dataset.itemKind = 'page';
-      row.dataset.itemId = page.id;
-      const open = make('button', 'drawer-open', page.title || page.url);
-      open.type = 'button';
-      open.title = page.url;
-      open.addEventListener('click', () => openReadLaterItem('page', page.id));
-      row.append(open);
-      if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
-      appendLifecycleActions(row, 'page', page, lifecycle.status, now);
-      group.append(row);
+    if (!swept.length && !saved.length && !named.length) {
+      body.append(make('p', 'empty-line', 'nothing saved yet'));
+    } else {
+      if (named.length) {
+        const group = make('section', 'drawer-group');
+        group.append(make('h3', 'drawer-group-title', `sessions (${named.length})`));
+        for (const session of named) {
+          const n = Array.isArray(session.tabs) ? session.tabs.length : 0;
+          const row = make('div', 'drawer-item');
+          row.dataset.itemKind = 'namedSession';
+          row.dataset.itemId = session.id;
+          const origin = session.origin === 'park' ? 'parked (closed)' : 'saved (kept open)';
+          const sub = make(
+            'span',
+            'drawer-sub',
+            `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${relativeTime(session.createdAt, now)} \u00b7 ${origin}${session.pinnedSlot ? ` \u00b7 pinned slot ${session.pinnedSlot}` : ''}`
+          );
+          const slotControls = make('span', 'drawer-pin');
+          slotControls.append(make('span', 'drawer-pin-label', 'pin'));
+          for (const slotNo of CONTINUE_SLOTS) {
+            const active = session.pinnedSlot === slotNo;
+            const slotBtn = make('button', `drawer-slot${active ? ' is-active' : ''}`, String(slotNo));
+            slotBtn.type = 'button';
+            slotBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            slotBtn.setAttribute(
+              'aria-label',
+              active
+                ? `Unpin named session ${session.name} from Continue slot ${slotNo}`
+                : `Pin named session ${session.name} to Continue slot ${slotNo}`
+            );
+            slotBtn.title = active ? `unpin from Continue slot ${slotNo}` : `pin to Continue slot ${slotNo}`;
+            slotBtn.addEventListener('click', () => setNamedPin(session.id, active ? 0 : slotNo));
+            slotControls.append(slotBtn);
+          }
+          const remove = make('button', 'drawer-remove', 'remove');
+          remove.type = 'button';
+          remove.setAttribute('aria-label', `Remove named session ${session.name}`);
+          remove.addEventListener('click', () => removeNamedSession(session.id));
+          const rename = make('button', 'drawer-remove drawer-rename', 'rename');
+          rename.type = 'button';
+          rename.setAttribute('aria-label', `Rename named session ${session.name}`);
+          rename.addEventListener('click', () => {
+            editingSessionId = session.id;
+            setState({});
+          });
+          if (editingSessionId === session.id) {
+            const input = make('input', 'drawer-rename-input');
+            input.type = 'text';
+            input.maxLength = 40;
+            input.value = session.name;
+            input.setAttribute('aria-label', `Rename named session ${session.name}`);
+            let done = false;
+            const finish = (cancel) => {
+              if (done) return;
+              done = true;
+              if (!cancel) void renameNamedSession(session.id, input.value);
+              editingSessionId = null;
+              setState({});
+            };
+            input.addEventListener('keydown', (event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                finish(false);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                finish(true);
+              }
+            });
+            input.addEventListener('blur', () => finish(false));
+            row.append(input, sub, rename, slotControls, remove);
+            renameInput = input;
+          } else {
+            const name = make('button', 'drawer-open', session.name);
+            name.type = 'button';
+            name.title = `Restore ${session.name}`;
+            name.setAttribute('aria-label', `Restore named session ${session.name}`);
+            name.addEventListener('click', () => restoreNamedSession(session.id));
+            row.append(name, sub, rename, slotControls, remove);
+          }
+          group.append(row);
+        }
+        body.append(group);
+      }
+
+      if (swept.length) {
+        const group = make('section', 'drawer-group');
+        group.append(make('h3', 'drawer-group-title', `swept tabs (${swept.length})`));
+        for (const session of swept) {
+          const n = session.tabs.length;
+          const lifecycle = drawerStatusLine('swept', session, now, reviewDays);
+          const base = session.title
+            ? `${session.title} \u00b7 ${n} ${n === 1 ? 'tab' : 'tabs'}`
+            : `swept \u00b7 ${n} stale ${n === 1 ? 'tab' : 'tabs'}`;
+          const label = `${base} \u00b7 ${relativeTime(session.createdAt, now)}`;
+          const expanded = expandedSwept.has(session.id);
+
+          const row = make('div', 'drawer-item');
+          row.dataset.itemKind = 'swept';
+          row.dataset.itemId = session.id;
+          const open = make('button', 'drawer-open', label);
+          open.type = 'button';
+          open.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          open.addEventListener('click', () => {
+            if (expandedSwept.has(session.id)) {
+              expandedSwept.delete(session.id);
+            } else {
+              expandedSwept.add(session.id);
+              // Expanding counts as touching the session, so its review timer restarts.
+              touchReadLater('swept', session.id);
+            }
+            drawerSig = '';
+            renderDrawer(getState());
+          });
+          row.append(open);
+          if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
+          appendLifecycleActions(row, 'swept', session, lifecycle.status, now);
+          group.append(row);
+
+          if (expanded && n > 0) {
+            const list = make('ul', 'drawer-tabs');
+            for (const tab of session.tabs) {
+              const li = document.createElement('li');
+              li.className = 'drawer-item';
+              const tabBtn = make('button', 'drawer-open', tab.title || tab.url);
+              tabBtn.type = 'button';
+              tabBtn.title = tab.url;
+              tabBtn.addEventListener('click', () => openSweptTab(session.id, tab.url));
+              li.append(tabBtn);
+              list.append(li);
+            }
+            group.append(list);
+          } else if (expanded) {
+            group.append(make('p', 'empty-line', 'no tabs in this session'));
+          }
+        }
+        body.append(group);
+      }
+
+      if (saved.length) {
+        const group = make('section', 'drawer-group');
+        group.append(make('h3', 'drawer-group-title', `saved pages (${saved.length})`));
+        for (const page of saved) {
+          const lifecycle = drawerStatusLine('page', page, now, reviewDays);
+          const row = make('div', 'drawer-item');
+          row.dataset.itemKind = 'page';
+          row.dataset.itemId = page.id;
+          const open = make('button', 'drawer-open', page.title || page.url);
+          open.type = 'button';
+          open.title = page.url;
+          open.addEventListener('click', () => openReadLaterItem('page', page.id));
+          row.append(open);
+          if (lifecycle.text) row.append(make('span', lifecycle.cls, lifecycle.text));
+          appendLifecycleActions(row, 'page', page, lifecycle.status, now);
+          group.append(row);
+        }
+        body.append(group);
+      }
     }
-    frag.append(group);
   }
 
+  if (dueBlock) frag.append(dueBlock);
+  frag.append(body);
   els.drawer.replaceChildren(frag);
+  drawerRenderedMode = mode;
+  body.scrollTop = keepScroll;
   if (renameInput) {
     renameInput.focus();
     renameInput.select();

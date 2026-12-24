@@ -206,9 +206,11 @@ function records(savedPages, swept) {
   return out;
 }
 
-// Footer count: swept tabs plus saved pages, excluding actively snoozed
+// Read-later weight: swept tabs plus saved pages, excluding actively snoozed
 // records and anything already archived. `due` counts records (a swept
-// session is one item) whose review timer has passed.
+// session is one item) whose review timer has passed. The saved-drawer
+// footer count is summarizeSaved below (visible rows including named
+// sessions).
 export function summarizeReadLater(savedPages = [], swept = [], now = Date.now(), reviewDays = DEFAULT_REVIEW_DAYS) {
   let count = 0;
   let due = 0;
@@ -219,6 +221,25 @@ export function summarizeReadLater(savedPages = [], swept = [], now = Date.now()
     if (readLaterStatus(rec.item, now, reviewDays).status === 'due') due += 1;
   }
   return { count, due };
+}
+
+// Saved-library count: every visible row (named sessions, saved pages and
+// swept sessions), excluding actively snoozed records. `due` still counts
+// read-later records (page or swept session) whose review timer has passed;
+// named sessions never age.
+export function summarizeSaved(savedPages = [], swept = [], namedSessions = [], now = Date.now(), reviewDays = DEFAULT_REVIEW_DAYS) {
+  const pages = (Array.isArray(savedPages) ? savedPages : []).filter(
+    (page) => page && typeof page === 'object' && !isActivelySnoozed(page, now)
+  ).length;
+  const sweptCount = (Array.isArray(swept) ? swept : []).filter(
+    (session) => session && typeof session === 'object' && !isActivelySnoozed(session, now)
+  ).length;
+  const sessions = (Array.isArray(namedSessions) ? namedSessions : []).filter(
+    (session) => session && typeof session === 'object'
+  ).length;
+  const readLater = pages + sweptCount;
+  const { due } = summarizeReadLater(savedPages, swept, now, reviewDays);
+  return { count: sessions + readLater, sessions, readLater, pages, swept: sweptCount, due };
 }
 
 export function dueReadLaterItems(savedPages = [], swept = [], now = Date.now(), reviewDays = DEFAULT_REVIEW_DAYS) {
