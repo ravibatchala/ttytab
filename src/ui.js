@@ -764,7 +764,12 @@ function renderDrawer(state) {
           const row = make('div', 'drawer-item');
           row.dataset.itemKind = 'namedSession';
           row.dataset.itemId = session.id;
-          const origin = session.origin === 'park' ? 'parked (closed)' : 'saved (kept open)';
+          const origin =
+            session.origin === 'park'
+              ? session.lastRestoredAt
+                ? 'parked (reopened)'
+                : 'parked (closed)'
+              : 'saved (kept open)';
           const sub = make(
             'span',
             'drawer-sub',

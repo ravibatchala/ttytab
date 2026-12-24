@@ -10,6 +10,7 @@
     "start": "web-ext run",
     "probe": "node tools/firefox-probes/probe73.mjs",
     "probe:saved": "node tools/firefox-probes/probe74.mjs",
+    "probe:parked": "node tools/firefox-probes/probe75.mjs",
     "fixture": "node tools/firefox-probes/localserver.mjs",
     "icons": "node tools/firefox-probes/icon-shots.mjs"
   },

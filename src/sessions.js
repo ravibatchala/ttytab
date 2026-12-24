@@ -56,6 +56,7 @@ export function normalizeNamedSession(raw) {
   if (!tabs.length) return null;
   const now = Date.now();
   const pinnedSlot = Number.isInteger(raw.pinnedSlot) && CONTINUE_SLOTS.includes(raw.pinnedSlot) ? raw.pinnedSlot : 0;
+  const lastRestoredAt = Number.isFinite(raw.lastRestoredAt) && raw.lastRestoredAt > 0 ? raw.lastRestoredAt : 0;
   return {
     id: raw.id,
     name,
@@ -63,6 +64,7 @@ export function normalizeNamedSession(raw) {
     createdAt: Number.isFinite(raw.createdAt) && raw.createdAt > 0 ? raw.createdAt : now,
     savedAt: Number.isFinite(raw.savedAt) && raw.savedAt > 0 ? raw.savedAt : now,
     lastTouchedAt: Number.isFinite(raw.lastTouchedAt) && raw.lastTouchedAt > 0 ? raw.lastTouchedAt : now,
+    ...(lastRestoredAt ? { lastRestoredAt } : {}),
     ...(pinnedSlot ? { pinnedSlot } : {}),
     tabs
   };
@@ -386,14 +388,16 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
       ...(typeof s.title === 'string' && s.title ? { title: s.title } : {})
     });
   }
-  // /park <name> named sessions appear in Continue by recency; /save
-  // sessions stay in palette search and the drawer unless pinned. A pinned
-  // named session reserves its fixed Continue slot 1, 2 or 3.
+  // /park <name> named sessions appear in Continue by recency until the
+  // session is reopened once; a pinned named session always reserves its
+  // fixed Continue slot 1, 2 or 3. Reopened sessions stay saved in the drawer
+  // and palette (lastRestoredAt), as do unpinned /save sessions.
   const pinnedBySlot = new Map();
   for (const s of Array.isArray(options.namedSessions) ? options.namedSessions : []) {
     if (!s || !Array.isArray(s.tabs)) continue;
     const slot = Number.isInteger(s.pinnedSlot) && CONTINUE_SLOTS.includes(s.pinnedSlot) ? s.pinnedSlot : 0;
-    if (!slot && s.origin !== 'park') continue;
+    const restored = Number.isFinite(s.lastRestoredAt) && s.lastRestoredAt > 0;
+    if (!slot && (s.origin !== 'park' || restored)) continue;
     const tabs = withoutOwnPages(s.tabs, extensionUrl);
     if (!tabs.length) continue;
     const candidate = {
@@ -584,6 +588,8 @@ export async function restoreSwept(id, { keepRecord = false } = {}) {
 }
 
 // Restoring a named session opens its tabs and keeps the session record.
+// Reopening records lastRestoredAt so an unpinned /park session leaves
+// Continue (it stays in the saved drawer and palette); pinned sessions stay.
 export async function restoreNamedSession(id) {
   const list = await loadNamedSessions();
   const record = list.find((s) => s && s.id === id);
@@ -592,14 +598,26 @@ export async function restoreNamedSession(id) {
     return false;
   }
   const context = await currentTabContext();
+  let opened = 0;
   for (let i = 0; i < record.tabs.length; i++) {
     const tab = record.tabs[i];
     const props = { url: tab.url, active: i === 0 };
     if (context.windowId != null) props.windowId = context.windowId;
     try {
       await browser.tabs.create(props);
+      opened += 1;
     } catch {
       // Skip tabs that can no longer be opened.
+    }
+  }
+  if (opened > 0) {
+    const restoredAt = Date.now();
+    try {
+      await setStored({
+        namedSessions: list.map((s) => (s && s.id === id ? { ...s, lastRestoredAt: restoredAt } : s))
+      });
+    } catch {
+      // The tabs are open even if marking the restored session fails.
     }
   }
   await refreshContinue();

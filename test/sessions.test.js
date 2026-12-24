@@ -414,3 +414,24 @@ test('continue slots carry a source tag for parked, swept, snoozed and closed ro
   assert.equal(one[0].title, 'swept \u00b7 1 stale tab');
   assert.match(one[0].meta, /^1 stale tab \u00b7 swept /);
 });
+
+test('reopened unpinned parked sessions leave Continue but stay saved; pinned stays', () => {
+  const parked = { ...makeNamedSession({ name: 'Work', origin: 'park', now: now - 2 * D, tabs: [{ url: 'https://w.example', title: 'W' }] }), id: 'work' };
+  const saved = { ...makeNamedSession({ name: 'Notes', origin: 'save', now: now - D, tabs: [{ url: 'https://n.example', title: 'N' }] }), id: 'notes' };
+  const before = buildContinue([], [], now, 3, { namedSessions: [parked, saved] });
+  assert.deepEqual(before.map((s) => s.id), ['work']);
+  assert.equal(before[0].tag, 'parked');
+
+  const restored = { ...parked, lastRestoredAt: now - 1000 };
+  assert.equal(normalizeNamedSession(restored).lastRestoredAt, restored.lastRestoredAt);
+  assert.equal('lastRestoredAt' in normalizeNamedSession({ ...parked, lastRestoredAt: 'bad' }), false);
+  assert.deepEqual(buildContinue([], [], now, 3, { namedSessions: [restored, saved] }), []);
+
+  // Pinning keeps even a reopened parked session in its fixed slot.
+  const pinnedRestored = { ...restored, pinnedSlot: 2 };
+  const slots = buildContinue([], [], now, 3, { namedSessions: [pinnedRestored, saved] });
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].id, 'work');
+  assert.equal(slots[0].slot, 2);
+  assert.equal(slots[0].pinnedSlot, 2);
+});
