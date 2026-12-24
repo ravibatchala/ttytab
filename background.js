@@ -273,7 +273,7 @@ function isBlankTab(tab) {
   const url = String(tab?.url || '');
   if (url === 'about:newtab' || url === 'about:blank') return true;
   try {
-    const base = browser.runtime.getURL('newtab/newtab.html');
+    const base = browser.runtime.getURL('ttytab/ttytab.html');
     return url === base || url.startsWith(`${base}#`) || url.startsWith(`${base}?`);
   } catch {
     return false;
@@ -359,7 +359,7 @@ async function handleInputEntered(rawContent, disposition) {
     if (decoded.type === 'cmd') {
       const text = String(decoded.text || '').trim();
       if (!text) return;
-      const pageUrl = `${browser.runtime.getURL('newtab/newtab.html')}${commandHash(text)}`;
+      const pageUrl = `${browser.runtime.getURL('ttytab/ttytab.html')}${commandHash(text)}`;
       const current = await activeTab();
       if (current && current.id != null) await browser.tabs.update(current.id, { url: pageUrl });
       else await browser.tabs.create({ url: pageUrl, active: true });

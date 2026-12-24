@@ -18,7 +18,7 @@ async function selectNewtab() {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const url = await driver.executeScript('return location.href');
-    if (url.includes('newtab.html')) return h;
+    if (url.includes('ttytab.html')) return h;
   }
   return null;
 }
@@ -65,7 +65,7 @@ try {
   log.welcome = await content(`return { hidden: document.getElementById('welcome-card').hidden, text: document.getElementById('welcome-card').textContent.replace(/\\s+/g, ' ').trim() };`);
   await content(`document.getElementById('welcome-got').click(); return true;`);
   await wait(300);
-  log.welcomeDismissed = await content(`return { hidden: document.getElementById('welcome-card').hidden, stored: localStorage.getItem('newtab.welcome.v1') };`);
+  log.welcomeDismissed = await content(`return { hidden: document.getElementById('welcome-card').hidden, stored: localStorage.getItem('ttytab.welcome.v1') };`);
   log.emptyContinue = await content(`return document.getElementById('continue-body').textContent.replace(/\\s+/g, ' ').trim();`);
   // Saved drawer empty via one click on saved footer button.
   await content(`document.querySelector('#foot-actions .saved-btn').click(); return true;`);
@@ -233,7 +233,7 @@ try {
   await content(`document.getElementById('park-tip-close')?.click(); return true;`);
   await wait(200);
   await reloadNewtab();
-  log.tipAfterReload = await content(`return { hidden: document.getElementById('park-tip').hidden, stored: localStorage.getItem('newtab.tip.park.v1') };`);
+  log.tipAfterReload = await content(`return { hidden: document.getElementById('park-tip').hidden, stored: localStorage.getItem('ttytab.tip.park.v1') };`);
 
   console.log('probe80', JSON.stringify(log));
 } catch (e) { console.error('PROBE ERROR', e); }

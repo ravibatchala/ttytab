@@ -24,10 +24,10 @@
     }
   },
   "chrome_url_overrides": {
-    "newtab": "newtab/newtab.html"
+    "newtab": "ttytab/ttytab.html"
   },
   "chrome_settings_overrides": {
-    "homepage": "newtab/newtab.html"
+    "homepage": "ttytab/ttytab.html"
   },
   "background": {
     "scripts": [

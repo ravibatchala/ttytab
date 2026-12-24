@@ -2,9 +2,9 @@
 
 import { currentTabContext } from './recents.js';
 
-const CACHE_KEY = 'newtab.cache.v1';
-const HINT_KEY = 'newtab.hint.v1';
-const HINT_STATE_KEY = 'newtab.hints.v1';
+const CACHE_KEY = 'ttytab.cache.v1';
+const HINT_KEY = 'ttytab.hint.v1';
+const HINT_STATE_KEY = 'ttytab.hints.v1';
 
 export function readCache() {
   try {
@@ -50,8 +50,8 @@ export function dismissHint() {
   }
 }
 
-const WELCOME_KEY = 'newtab.welcome.v1';
-const PARK_TIP_KEY = 'newtab.tip.park.v1';
+const WELCOME_KEY = 'ttytab.welcome.v1';
+const PARK_TIP_KEY = 'ttytab.tip.park.v1';
 
 export function readWelcomeSeen() {
   try {

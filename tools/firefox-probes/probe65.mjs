@@ -30,7 +30,7 @@ try {
   await driver.executeAsyncScript(`const done=arguments[arguments.length-1];(async()=>{const win=Services.wm.getMostRecentWindow('navigator:browser');const m=ChromeUtils.importESModule("resource:///modules/AboutNewTab.sys.mjs");win.openTrustedLinkIn(m.AboutNewTab.newTabURL,'tab');return true;})().then(done).catch(e=>done({error:String(e)}));`);
   await driver.sleep(1700);
   await driver.setContext('content');
-  await switchUrl('newtab.html');
+  await switchUrl('ttytab.html');
   // create normal background tab with identifiable title
   await contentAsync(`await browser.tabs.create({url:'http://127.0.0.1:8791/normal-one',active:false}); return true;`);
   await driver.sleep(400);
@@ -54,7 +54,7 @@ try {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const info = await driver.executeScript(`return { href: location.href, title: document.title }`).catch(() => ({}));
-    if ((info.href || '').includes('newtab.html')) { normalHandle = h; break; }
+    if ((info.href || '').includes('ttytab.html')) { normalHandle = h; break; }
   }
   const normalTabs = await contentAsync(`
     const tabs = await browser.tabs.query({});
@@ -78,7 +78,7 @@ try {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const info = await driver.executeScript(`const t=document.getElementById('mode-pill'); return { href: location.href, pill: t && t.textContent }`).catch(() => ({}));
-    if ((info.href || '').includes('newtab.html') && info.pill) {
+    if ((info.href || '').includes('ttytab.html') && info.pill) {
       // could be normal or private; query current window incognito
       const res = await contentAsync(`const win=await browser.windows.getCurrent(); const cur=await browser.tabs.getCurrent().catch(()=>null); const tabs=await browser.tabs.query({}); return { winIncognito:win.incognito, curIncognito:cur&&cur.incognito, tabs:tabs.map(t=>({title:t.title,url:t.url,incognito:t.incognito,windowId:t.windowId})) };`);
       if (res.winIncognito) { privTabs = res; break; }

@@ -15,7 +15,7 @@ async function extPages() {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const info = await driver.executeScript(`const p=document.getElementById('prompt'); const m=document.getElementById('mode-pill'); return { href: location.href, hasPrompt: Boolean(p), pill: m && m.textContent }`).catch(() => ({}));
-    if ((info.href || '').includes('newtab.html') && info.hasPrompt) {
+    if ((info.href || '').includes('ttytab.html') && info.hasPrompt) {
       const ctx = await contentAsync(`const t=await browser.tabs.getCurrent(); const w=await browser.windows.getCurrent(); return { tabIncog:Boolean(t&&t.incognito), winIncog:Boolean(w&&w.incognito) };`);
       list.push({ handle: h, incognito: ctx.tabIncog || ctx.winIncog, ctx, info });
     }

@@ -54,7 +54,7 @@ try {
       const a = await AddonManager.getAddonByID("${themeId}");
       if (a) await a.enable();
       const win = Services.wm.getMostRecentWindow('navigator:browser');
-      const tab = [...win.gBrowser.tabs].find(t => t.linkedBrowser.currentURI.spec.includes('/newtab/newtab.html'));
+      const tab = [...win.gBrowser.tabs].find(t => t.linkedBrowser.currentURI.spec.includes('/ttytab/ttytab.html'));
       if (tab) win.gBrowser.selectedTab = tab;
       const sc = win.SidebarController;
       if (Services.prefs.getBoolPref('sidebar.verticalTabs', false)) sc.toggleVerticalTabs(false);
@@ -62,7 +62,7 @@ try {
       await new Promise(r => setTimeout(r, 250));
       return { vertical: Services.prefs.getBoolPref('sidebar.verticalTabs', false), boxWidth: win.document.getElementById('sidebar-box')?.getBoundingClientRect().width || 0 };
     `);
-    await selectTabByUrl('/newtab/newtab.html');
+    await selectTabByUrl('/ttytab/ttytab.html');
     await driver.executeAsyncScript(`
       const done = arguments[arguments.length - 1];
       (async () => {
@@ -74,7 +74,7 @@ try {
       })().catch(e => done({ error: String(e) }));
     `);
     await driver.sleep(1600);
-    await selectTabByUrl('/newtab/newtab.html');
+    await selectTabByUrl('/ttytab/ttytab.html');
     await driver.sleep(700);
     await driver.executeScript(`const b = document.getElementById('welcome-got'); if (b && !document.getElementById('welcome-card').hidden) b.click(); document.body.click(); return true;`).catch(() => {});
     await driver.sleep(250);
@@ -122,12 +122,12 @@ try {
     out[`addonsText_${mode}`] = await driver.executeScript(`return (document.body.innerText || '').slice(0, 300)`);
     await driver.sleep(400);
     out[`addonsShot_${mode}`] = await chromeShot(`icon-${mode}-addons.png`);
-    // Close addons tab so next mode starts cleanly on the newtab page.
+    // Close addons tab so next mode starts cleanly on the ttytab page.
     await chromeRun(`
       const win = Services.wm.getMostRecentWindow('navigator:browser');
       const tab = [...win.gBrowser.tabs].find(t => t.linkedBrowser.currentURI.spec.startsWith('about:addons'));
       if (tab) win.gBrowser.removeTab(tab);
-      const nt = [...win.gBrowser.tabs].find(t => t.linkedBrowser.currentURI.spec.includes('/newtab/newtab.html'));
+      const nt = [...win.gBrowser.tabs].find(t => t.linkedBrowser.currentURI.spec.includes('/ttytab/ttytab.html'));
       if (nt) win.gBrowser.selectedTab = nt;
       return true;
     `);

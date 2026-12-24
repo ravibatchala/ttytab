@@ -15,7 +15,7 @@ async function selectNewtab() {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const url = await driver.executeScript('return location.href');
-    if (url.includes('newtab.html')) return h;
+    if (url.includes('ttytab.html')) return h;
   }
   return null;
 }
@@ -133,7 +133,7 @@ try {
     pages: await contentAsync(`return ((await browser.storage.local.get('savedPages')).savedPages || []).map(p=>p.url);`),
     toastVisible: await content(`const t=document.getElementById('toast'); return t && !t.hidden;`)
   };
-  // close opened test tab, focus newtab
+  // close opened test tab, focus ttytab
   await contentAsync(`const ts=await browser.tabs.query({}); for(const t of ts) if((t.url||'').includes('/read-test')) await browser.tabs.remove(t.id); return true;`);
   await driver.sleep(400);
   await driver.switchTo().window(await selectNewtab());

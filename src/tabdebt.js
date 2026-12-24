@@ -19,7 +19,7 @@ const DAY = 86400000;
 export function isNewTabPage(tabOrUrl) {
   const url = typeof tabOrUrl === 'string' ? tabOrUrl : tabOrUrl?.url || '';
   if (url === 'about:newtab' || url === 'about:home' || url === 'about:blank') return true;
-  return url.startsWith('moz-extension://') && url.includes('/newtab/newtab.html');
+  return url.startsWith('moz-extension://') && url.includes('/ttytab/ttytab.html');
 }
 
 export function isHttpUrl(url) {

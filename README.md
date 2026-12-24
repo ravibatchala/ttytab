@@ -1,6 +1,6 @@
 # ttytab
 
-A keyboard-first new-tab extension for Firefox. It keeps tabs, parked sessions, quick links and read-later pages local.
+ttytab is a keyboard-first Firefox extension for the new tab page. It keeps tabs, parked sessions, quick links and read-later pages local.
 
 > **Work in progress — not a final release.** UI and behaviour may still change.
 
@@ -41,7 +41,7 @@ npm run build      # web-ext-artifacts/ttytab-3.0.0.zip
 npm run start      # web-ext run
 ```
 
-The package is built from runtime files only (manifest, background script, new-tab page, `src/`, fonts and icons). Docs, tests and probe tooling are not packaged.
+The package is built from runtime files only (manifest, background script, `ttytab/` page, `src/`, fonts and icons). Docs, tests and probe tooling are not packaged.
 
 ## Tests
 

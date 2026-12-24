@@ -18,7 +18,7 @@ async function selectNewtab() {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const url = await driver.executeScript('return location.href');
-    if (url.includes('newtab.html')) return h;
+    if (url.includes('ttytab.html')) return h;
   }
   return null;
 }

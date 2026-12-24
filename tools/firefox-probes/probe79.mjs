@@ -15,7 +15,7 @@ async function selectNewtab() {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const url = await driver.executeScript('return location.href');
-    if (url.includes('newtab.html')) return h;
+    if (url.includes('ttytab.html')) return h;
   }
   return null;
 }
@@ -41,7 +41,7 @@ try {
   await wait(500);
   await content(`const b = document.getElementById('welcome-got'); if (b && !document.getElementById('welcome-card').hidden) b.click(); document.body.click(); return true;`);
   await wait(250);
-  const newtabUrl = await content(`return location.href;`);
+  const ttytabUrl = await content(`return location.href;`);
   // Seed links on c,p,s,l,t,4,9 plus k,x,z to test drawer suppression.
   await contentAsync(`
     const st = await browser.storage.local.get('config');
@@ -61,7 +61,7 @@ try {
   log.linksLoaded = await contentAsync(`const st = await browser.storage.local.get('config'); return st.config.links.map(l => l.hotkey);`);
 
   const restore = async () => {
-    await driver.get(newtabUrl);
+    await driver.get(ttytabUrl);
     await wait(1200);
     await content(`document.body.click(); return true;`);
     await wait(200);

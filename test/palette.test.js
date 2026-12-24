@@ -32,7 +32,7 @@ const src = {
     { id: 10, windowId: 1, title: 'Lisbon travel guide', url: 'https://lisbon.example/guide' },
     { id: 11, windowId: 2, title: 'Lisbon travel guide', url: 'https://other.example/guide' },
     { id: 12, windowId: 1, title: 'Work dashboard', url: 'https://work.example/' },
-    { id: 13, windowId: 1, title: 'newtab', url: 'moz-extension://abc/newtab/newtab.html' }
+    { id: 13, windowId: 1, title: 'ttytab', url: 'moz-extension://abc/ttytab/ttytab.html' }
   ],
   bookmarks: [{ id: 'b1', title: 'Lisbon metro map', url: 'https://metro.example/lisbon' }],
   history: [
@@ -324,7 +324,7 @@ test('/audio lists audible and muted tabs and has an empty state', () => {
     { id: 1, windowId: 1, title: 'normal', url: 'https://n.example', audible: false },
     { id: 2, windowId: 1, title: 'sound', url: 'https://s.example', audible: true, lastAccessed: now - 60_000 },
     { id: 3, windowId: 1, title: 'quiet', url: 'https://q.example', mutedInfo: { muted: true }, lastAccessed: now - 2 * 3600_000 },
-    { id: 4, windowId: 1, title: 'own', url: 'moz-extension://x/newtab/newtab.html', audible: true }
+    { id: 4, windowId: 1, title: 'own', url: 'moz-extension://x/ttytab/ttytab.html', audible: true }
   ];
   const rows = audioRows(tabs, 0, now);
   assert.deepEqual(rows.map((r) => r.title), ['sound', 'quiet']);

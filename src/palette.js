@@ -633,7 +633,7 @@ export async function searchWeb(query, newTab = false) {
     try {
       const context = await currentTabContext();
       // Start on about:blank: creating a default tab would load the extension
-      // newtab override and race the search navigation.
+      // chrome_url_overrides handler and race the search navigation.
       const props = { url: 'about:blank', active: false };
       if (context.windowId != null) props.windowId = context.windowId;
       const tab = await browser.tabs.create(props);

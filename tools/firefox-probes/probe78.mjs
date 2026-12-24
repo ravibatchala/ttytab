@@ -15,7 +15,7 @@ async function selectNewtab() {
   for (const h of await driver.getAllWindowHandles()) {
     await driver.switchTo().window(h);
     const url = await driver.executeScript('return location.href');
-    if (url.includes('newtab.html')) return h;
+    if (url.includes('ttytab.html')) return h;
   }
   return null;
 }
@@ -139,7 +139,7 @@ try {
   await content(`document.querySelector('#toast .toast-undo')?.click(); return true;`);
   await wait(900);
   log.afterUndoUnnamed = { storage: await storageState(), tabs: await tabsUrls() };
-  // Close reopened tabs? Select all local tabs and remove via browser.tabs.remove to clean up, keeping newtab.
+  // Close reopened tabs? Select all local tabs and remove via browser.tabs.remove to clean up, keeping ttytab.
   await contentAsync(`
     const cur = await browser.tabs.getCurrent();
     const tabs = await browser.tabs.query({});

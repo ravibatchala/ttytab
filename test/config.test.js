@@ -92,9 +92,9 @@ test('uiScale defaults to normal and validates compact / normal / wide', () => {
 
 test('manifest overrides new tabs and homepage with the bundled ttytab page', () => {
   const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.chrome_url_overrides.newtab, 'newtab/newtab.html');
-  assert.deepEqual(manifest.chrome_settings_overrides, { homepage: 'newtab/newtab.html' });
-  assert.equal(fs.existsSync(new URL('../newtab/newtab.html', import.meta.url)), true);
+  assert.equal(manifest.chrome_url_overrides.newtab, 'ttytab/ttytab.html');
+  assert.deepEqual(manifest.chrome_settings_overrides, { homepage: 'ttytab/ttytab.html' });
+  assert.equal(fs.existsSync(new URL('../ttytab/ttytab.html', import.meta.url)), true);
   const icon = fs.readFileSync(new URL('../icons/icon.svg', import.meta.url), 'utf8');
   assert.match(icon, /fill='#262523'/);
   assert.match(icon, /stroke='#57534E'/);

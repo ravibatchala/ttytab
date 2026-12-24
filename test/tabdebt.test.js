@@ -32,7 +32,7 @@ test('stale excludes active, pinned, audible and new tab pages', () => {
     { id: 2, url: 'https://b.example/', lastAccessed: old, active: true, windowId: 1 },
     { id: 3, url: 'https://c.example/', lastAccessed: old, pinned: true, windowId: 1 },
     { id: 4, url: 'https://d.example/', lastAccessed: old, audible: true, windowId: 1 },
-    { id: 5, url: 'moz-extension://x/newtab/newtab.html', lastAccessed: old, windowId: 1 },
+    { id: 5, url: 'moz-extension://x/ttytab/ttytab.html', lastAccessed: old, windowId: 1 },
     { id: 6, url: 'https://e.example/', lastAccessed: now - 1000, windowId: 1 },
     { id: 7, url: 'https://f.example/', lastAccessed: old, windowId: 2 }
   ];
@@ -86,7 +86,7 @@ test('counts excludes the new tab page and totals dupe extras', () => {
     { id: 2, url: 'https://a.example/', windowId: 1, lastAccessed: now - 5 * DAY },
     { id: 3, url: 'https://a.example/', windowId: 1, lastAccessed: now - 1000 },
     { id: 4, url: 'https://b.example/', windowId: 1, lastAccessed: now - 1000 },
-    { id: 5, url: 'moz-extension://id/newtab/newtab.html', windowId: 1, lastAccessed: now - 5 * DAY },
+    { id: 5, url: 'moz-extension://id/ttytab/ttytab.html', windowId: 1, lastAccessed: now - 5 * DAY },
     { id: 6, url: 'https://c.example/', windowId: 2, lastAccessed: now - 5 * DAY }
   ];
   const c = counts(tabs, { now, staleDays: 3, scope: 'window', windowId: 1 });
@@ -100,7 +100,7 @@ test('counts excludes the new tab page and totals dupe extras', () => {
 
 test('isNewTabPage recognises overridden and stock new tab urls', () => {
   assert.equal(isNewTabPage({ url: 'about:newtab' }), true);
-  assert.equal(isNewTabPage('moz-extension://abc/newtab/newtab.html'), true);
+  assert.equal(isNewTabPage('moz-extension://abc/ttytab/ttytab.html'), true);
   assert.equal(isNewTabPage({ url: 'https://example.com' }), false);
 });
 
@@ -160,7 +160,7 @@ test('groupable sites use exact hostnames, skip guarded tabs and need 3+ tabs', 
     { id: 11, windowId: 1, url: 'https://mail.example.com/2', index: 10 },
     { id: 12, windowId: 2, url: 'https://github.com/other', index: 0 },
     { id: 13, windowId: 1, url: 'about:blank', index: 11 },
-    { id: 14, windowId: 1, url: 'moz-extension://x/newtab/newtab.html', index: 12 }
+    { id: 14, windowId: 1, url: 'moz-extension://x/ttytab/ttytab.html', index: 12 }
   ];
   const groups = groupableSites(tabs, 1);
   assert.deepEqual(groups.map((g) => g.site), ['github.com', 'docs.example.com']);

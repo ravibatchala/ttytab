@@ -168,7 +168,7 @@ export function isOwnPageUrl(url, extensionUrl = '') {
   const clean = stripQueryHash(url);
   if (OWN_ABOUT_URLS.has(clean)) return true;
   if (extensionUrl && clean === stripQueryHash(extensionUrl)) return true;
-  return clean.startsWith('moz-extension://') && clean.endsWith('/newtab/newtab.html');
+  return clean.startsWith('moz-extension://') && clean.endsWith('/ttytab/ttytab.html');
 }
 
 function withoutOwnPages(tabs, extensionUrl) {
@@ -178,7 +178,7 @@ function withoutOwnPages(tabs, extensionUrl) {
 
 function runtimeNewTabUrl() {
   try {
-    return browser.runtime.getURL('newtab/newtab.html');
+    return browser.runtime.getURL('ttytab/ttytab.html');
   } catch {
     return '';
   }

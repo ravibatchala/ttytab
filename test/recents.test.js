@@ -15,7 +15,7 @@ import {
 
 const tabs = [
   { id: 1, windowId: 10, url: 'https://own.example', title: 'own', lastAccessed: 9999 },
-  { id: 2, windowId: 20, url: 'moz-extension://abc/newtab/newtab.html', title: 'own page', lastAccessed: 9998 },
+  { id: 2, windowId: 20, url: 'moz-extension://abc/ttytab/ttytab.html', title: 'own page', lastAccessed: 9998 },
   { id: 3, windowId: 20, url: 'https://other-window.example', title: 'other window newest', lastAccessed: 900 },
   { id: 4, windowId: 10, url: 'https://pinned.example', title: 'pinned', pinned: true, lastAccessed: 100 },
   { id: 5, windowId: 10, url: 'https://middle.example', title: 'middle', lastAccessed: 500 },
@@ -45,14 +45,14 @@ test('recent tab limit is configurable between 3 and 8 and clamped', () => {
   assert.equal(recentTabs(tabs, { currentWindowId: 10, currentTabId: 1, limit: 1 }).length, 3);
   assert.equal(recentTabs(tabs, { currentWindowId: 10, currentTabId: 1, limit: 50 }).length, 7);
   assert.deepEqual(recentTabs(null), []);
-  assert.deepEqual(recentTabs([null, {}, { id: 2, url: 'moz-extension://x/newtab/newtab.html' }]), []);
+  assert.deepEqual(recentTabs([null, {}, { id: 2, url: 'moz-extension://x/ttytab/ttytab.html' }]), []);
 });
 
-test('own extension page detection only matches newtab pages', () => {
-  assert.equal(isOwnNewTabUrl('moz-extension://abc/newtab/newtab.html'), true);
-  assert.equal(isOwnNewTabUrl('moz-extension://abc/newtab/newtab.html?x=1'), true);
+test('own extension page detection only matches ttytab pages', () => {
+  assert.equal(isOwnNewTabUrl('moz-extension://abc/ttytab/ttytab.html'), true);
+  assert.equal(isOwnNewTabUrl('moz-extension://abc/ttytab/ttytab.html?x=1'), true);
   assert.equal(isOwnNewTabUrl('moz-extension://abc/other/page.html'), false);
-  assert.equal(isOwnNewTabUrl('https://example.com/newtab/newtab.html'), false);
+  assert.equal(isOwnNewTabUrl('https://example.com/ttytab/ttytab.html'), false);
   assert.equal(isOwnNewTabUrl(null), false);
 });
 
@@ -111,7 +111,7 @@ test('cache round-trip keeps recent tabs and drops hostile entries', () => {
     [8, 9, 5, 4, 6]
   );
   assert.deepEqual(readCacheEntries('junk'), []);
-  assert.deepEqual(readCacheEntries([{ id: 1 }, { id: 2, url: '' }, { id: 3, url: 'moz-extension://a/newtab/newtab.html' }, null]), []);
+  assert.deepEqual(readCacheEntries([{ id: 1 }, { id: 2, url: '' }, { id: 3, url: 'moz-extension://a/ttytab/ttytab.html' }, null]), []);
   const rows = recentRows(restored, { limit: 8 });
   assert.equal(rows.length, 5);
   assert.equal(rows[0].payload.id, 8);

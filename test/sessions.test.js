@@ -173,7 +173,7 @@ test('continue ignores the extension page, about:newtab, about:home and about:bl
       lastModified: now - 60000,
       window: {
         tabs: [
-          { title: 'new tab', url: 'moz-extension://abc/newtab/newtab.html' },
+          { title: 'new tab', url: 'moz-extension://abc/ttytab/ttytab.html' },
           { title: 'first real', url: 'https://one.example/' },
           { title: 'about newtab', url: 'about:newtab' },
           { title: 'second real', url: 'https://two.example/' }
@@ -185,7 +185,7 @@ test('continue ignores the extension page, about:newtab, about:home and about:bl
       lastModified: now - 120000,
       window: {
         tabs: [
-          { title: 'own', url: 'moz-extension://abc/newtab/newtab.html' },
+          { title: 'own', url: 'moz-extension://abc/ttytab/ttytab.html' },
           { title: 'blank', url: 'about:blank' },
           { title: 'home', url: 'about:home' }
         ]
@@ -194,17 +194,17 @@ test('continue ignores the extension page, about:newtab, about:home and about:bl
     {
       id: 'single-own',
       lastModified: now - 5000,
-      tab: { title: 'own single', url: 'moz-extension://abc/newtab/newtab.html' }
+      tab: { title: 'own single', url: 'moz-extension://abc/ttytab/ttytab.html' }
     }
   ];
-  const slots = buildContinue(recent, [], now, 3, { extensionUrl: 'moz-extension://abc/newtab/newtab.html' });
+  const slots = buildContinue(recent, [], now, 3, { extensionUrl: 'moz-extension://abc/ttytab/ttytab.html' });
   assert.equal(slots.length, 1);
   assert.equal(slots[0].title, 'first real + 1 more');
   assert.equal(slots[0].meta, '2 tabs \u00b7 1m ago');
 });
 
 test('pruned swept sessions drop sessions that contain only own pages', () => {
-  const swept = [{ id: 's', createdAt: now - 1000, tabs: [{ title: 'own', url: 'moz-extension://abc/newtab/newtab.html' }] }];
+  const swept = [{ id: 's', createdAt: now - 1000, tabs: [{ title: 'own', url: 'moz-extension://abc/ttytab/ttytab.html' }] }];
   assert.deepEqual(buildContinue([], swept, now), []);
 });
 
@@ -216,7 +216,7 @@ test('snoozed read-later pages surface in continue when due; swept recovery igno
   const dueUntil = now - 60000;
   const future = now + 2 * 86400000;
   const res = buildContinue([], [], now, 3, {
-    extensionUrl: 'moz-extension://abc/newtab/newtab.html',
+    extensionUrl: 'moz-extension://abc/ttytab/ttytab.html',
     savedPages: [
       { id: 'p-snoozed', url: 'https://snoozed.example', title: 'Snoozed page', snoozedUntil: dueUntil },
       { id: 'p-future', url: 'https://future.example', title: 'Future page', snoozedUntil: future },

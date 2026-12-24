@@ -36,7 +36,7 @@ export function isOwnNewTab(tab, currentId = null) {
   return (
     typeof tab.url === 'string' &&
     tab.url.startsWith('moz-extension://') &&
-    tab.url.includes('/newtab/newtab.html')
+    tab.url.includes('/ttytab/ttytab.html')
   );
 }
 
