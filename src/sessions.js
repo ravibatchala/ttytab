@@ -221,6 +221,7 @@ function decorateSlot(candidate, now) {
   const n = tabs.length;
   const rel = relativeTime(candidate.time, now);
   if (candidate.kind === 'swept') {
+    const tabWord = `${n} stale ${n === 1 ? 'tab' : 'tabs'}`;
     if (candidate.title) {
       return {
         kind: 'swept',
@@ -230,7 +231,8 @@ function decorateSlot(candidate, now) {
         title: candidate.title,
         meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
         minor: `${candidate.title} \u00b7 ${rel}`,
-        action: 'restore'
+        action: 'restore',
+        tag: 'swept'
       };
     }
     return {
@@ -238,10 +240,11 @@ function decorateSlot(candidate, now) {
       id: candidate.id,
       time: candidate.time,
       tabs,
-      title: `swept \u00b7 ${n} stale tabs`,
-      meta: `${n} tabs \u00b7 swept ${rel}`,
-      minor: `swept \u00b7 ${n} stale tabs \u00b7 ${rel}`,
-      action: 'restore'
+      title: `swept \u00b7 ${tabWord}`,
+      meta: `${tabWord} \u00b7 swept ${rel}`,
+      minor: `swept \u00b7 ${tabWord} \u00b7 ${rel}`,
+      action: 'restore',
+      tag: 'swept'
     };
   }
   if (candidate.kind === 'named') {
@@ -254,7 +257,8 @@ function decorateSlot(candidate, now) {
       title: candidate.title,
       meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
       minor: `${candidate.title} \u00b7 ${rel}`,
-      action: 'restore all'
+      action: 'restore all',
+      tag: candidate.origin === 'park' ? 'parked' : 'saved'
     };
   }
   if (candidate.kind === 'snoozed') {
@@ -273,7 +277,8 @@ function decorateSlot(candidate, now) {
       title,
       meta: `snoozed until ${wake}`,
       minor,
-      action: isSwept ? 'restore' : 'open'
+      action: isSwept ? 'restore' : 'open',
+      tag: 'snoozed'
     };
   }
   const title = slotTitle(tabs);
@@ -285,7 +290,8 @@ function decorateSlot(candidate, now) {
     title,
     meta: `${n} ${n === 1 ? 'tab' : 'tabs'} \u00b7 ${rel}`,
     minor: title,
-    action: 'restore all'
+    action: 'restore all',
+    tag: 'closed'
   };
 }
 
@@ -393,6 +399,7 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
     const candidate = {
       kind: 'named',
       id: s.id,
+      origin: s.origin === 'park' ? 'park' : 'save',
       tabs,
       time: Number.isFinite(s.createdAt) ? s.createdAt : 0,
       title: s.name || 'named session',
@@ -516,6 +523,7 @@ export async function refreshContinue() {
       sessionId: s.sessionId,
       sourceKind: s.sourceKind,
       slot: s.slot,
+      tag: s.tag,
       ...(s.pinnedSlot ? { pinnedSlot: s.pinnedSlot } : {}),
       title: s.title,
       meta: s.meta,
@@ -756,6 +764,19 @@ export async function setNamedPin(id, slot = 0) {
     showToast(`unpinned '${res.name}'`);
   }
   return true;
+}
+
+export async function renameNamedSession(id, rawName) {
+  const name = String(rawName ?? '').trim().slice(0, 40);
+  const list = await loadNamedSessions();
+  const target = list.find((s) => s && s.id === id);
+  if (!target) return { ok: false, empty: false };
+  if (!name) return { ok: false, empty: true };
+  if (target.name === name) return { ok: true, empty: false, unchanged: true };
+  await setStored({ namedSessions: list.map((s) => (s && s.id === id ? { ...s, name } : s)) });
+  await refreshContinue();
+  showToast(`renamed to '${name}'`);
+  return { ok: true, empty: false, name };
 }
 
 export async function removeNamedSession(id) {

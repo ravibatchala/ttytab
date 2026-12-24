@@ -2,7 +2,7 @@ import { subscribe, setState, getState } from './state.js';
 import { clickRow } from './palette.js';
 import { enterInsert } from './focus.js';
 import { openConfigOverlay, renderConfig } from './config.js';
-import { restoreSlot, relativeTime, removeNamedSession, restoreNamedSession, setNamedPin, CONTINUE_SLOTS } from './sessions.js';
+import { restoreSlot, relativeTime, removeNamedSession, restoreNamedSession, renameNamedSession, setNamedPin, CONTINUE_SLOTS } from './sessions.js';
 import { undoLast } from './undo.js';
 import { sweepStale, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
@@ -203,7 +203,7 @@ function renderContinue(state) {
   if (!body) return;
   const slots = state.continueSlots || [];
   const sig = JSON.stringify([
-    slots.map((s) => [s.kind, s.slot || '', s.pinnedSlot || '', s.title, s.meta, s.action, s.sessionId || s.id || '']),
+    slots.map((s) => [s.kind, s.slot || '', s.pinnedSlot || '', s.title, s.meta, s.action, s.sessionId || s.id || '', s.tag || '']),
     state.firstRunHint
   ]);
   if (sig === lastContinueSig) return;
@@ -235,7 +235,9 @@ function renderContinue(state) {
       'aria-label',
       `Restore ${slot.title}, ${slot.meta}, key ${slotNo}${pinned ? `, pinned slot ${pinned}` : ''}`
     );
-    btn.append(keycap(String(slotNo)), make('span', 'slot-title', slot.title));
+    btn.append(keycap(String(slotNo)));
+    const tag = slot.tag || (slot.kind === 'closed' ? 'closed' : slot.kind === 'swept' ? 'swept' : slot.kind === 'snoozed' ? 'snoozed' : 'parked');
+    btn.append(make('span', 'slot-tag', tag), make('span', 'slot-title', slot.title));
     if (pinned) {
       const pin = make('span', 'pin-dot');
       pin.setAttribute('aria-hidden', 'true');
@@ -398,6 +400,10 @@ function renderLinks(state) {
       btn.append(dot);
     }
     btn.addEventListener('click', (event) => {
+      if (event.altKey) {
+        openLink(link, { background: true });
+        return;
+      }
       openLink(link, { forceFresh: event.shiftKey });
     });
     btn.addEventListener('auxclick', (event) => {
@@ -569,6 +575,7 @@ function renderFooter(state) {
 // --- read later drawer ----------------------------------------------------
 
 let drawerSig = '';
+let editingSessionId = null;
 const expandedSwept = new Set();
 
 function drawerStatusLine(kind, item, now, reviewDays) {
@@ -641,6 +648,7 @@ function renderDrawer(state) {
     (state.savedPages || []).map((p) => [p.id, p.url, p.title, p.savedAt, p.lastTouchedAt, p.snoozedUntil]),
     named.map((n) => [n.id, n.name, n.origin, n.createdAt, n.tabs.length, n.pinnedSlot || 0]),
     archive.map((a) => [a.id, a.kind, a.archivedAt, a.url || '', a.tabs ? a.tabs.length : 0]),
+    editingSessionId,
     [...expandedSwept],
     reviewDaysFor(state.config),
     Math.floor(now / 60000)
@@ -649,6 +657,7 @@ function renderDrawer(state) {
   drawerSig = sig;
 
   const frag = document.createDocumentFragment();
+  let renameInput = null;
   const head = make('div', 'drawer-head');
   head.append(make('h2', 'drawer-title', mode === 'archive' ? 'read later \u00b7 archive' : 'read later'));
   const headActions = make('div', 'drawer-head-actions');
@@ -693,7 +702,7 @@ function renderDrawer(state) {
       row.dataset.itemKind = 'archive';
       row.dataset.itemId = entry.id;
       const name = make('span', 'drawer-open drawer-static', label);
-      name.title = isSwept ? `${n} tabs from a swept session` : entry.url;
+      name.title = isSwept ? `${n} ${n === 1 ? 'tab' : 'tabs'} from a swept session` : entry.url;
       const sub = make('span', 'drawer-sub', `archived ${relativeTime(entry.archivedAt, now)}`);
       const remove = make('button', 'drawer-remove', 'remove');
       remove.type = 'button';
@@ -743,11 +752,6 @@ function renderDrawer(state) {
       const row = make('div', 'drawer-item');
       row.dataset.itemKind = 'namedSession';
       row.dataset.itemId = session.id;
-      const name = make('button', 'drawer-open', session.name);
-      name.type = 'button';
-      name.title = `Restore ${session.name}`;
-      name.setAttribute('aria-label', `Restore named session ${session.name}`);
-      name.addEventListener('click', () => restoreNamedSession(session.id));
       const origin = session.origin === 'park' ? 'parked (closed)' : 'saved (kept open)';
       const sub = make(
         'span',
@@ -775,7 +779,48 @@ function renderDrawer(state) {
       remove.type = 'button';
       remove.setAttribute('aria-label', `Remove named session ${session.name}`);
       remove.addEventListener('click', () => removeNamedSession(session.id));
-      row.append(name, sub, slotControls, remove);
+      const rename = make('button', 'drawer-remove drawer-rename', 'rename');
+      rename.type = 'button';
+      rename.setAttribute('aria-label', `Rename named session ${session.name}`);
+      rename.addEventListener('click', () => {
+        editingSessionId = session.id;
+        setState({});
+      });
+      if (editingSessionId === session.id) {
+        const input = make('input', 'drawer-rename-input');
+        input.type = 'text';
+        input.maxLength = 40;
+        input.value = session.name;
+        input.setAttribute('aria-label', `Rename named session ${session.name}`);
+        let done = false;
+        const finish = (cancel) => {
+          if (done) return;
+          done = true;
+          if (!cancel) void renameNamedSession(session.id, input.value);
+          editingSessionId = null;
+          setState({});
+        };
+        input.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            finish(false);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            finish(true);
+          }
+        });
+        input.addEventListener('blur', () => finish(false));
+        row.append(input, sub, rename, slotControls, remove);
+        renameInput = input;
+      } else {
+        const name = make('button', 'drawer-open', session.name);
+        name.type = 'button';
+        name.title = `Restore ${session.name}`;
+        name.setAttribute('aria-label', `Restore named session ${session.name}`);
+        name.addEventListener('click', () => restoreNamedSession(session.id));
+        row.append(name, sub, rename, slotControls, remove);
+      }
       group.append(row);
     }
     frag.append(group);
@@ -856,6 +901,10 @@ function renderDrawer(state) {
   }
 
   els.drawer.replaceChildren(frag);
+  if (renameInput) {
+    renameInput.focus();
+    renameInput.select();
+  }
 }
 
 let lastToastRef = null;

@@ -178,10 +178,15 @@ function onKeyDown(event) {
     return;
   }
 
-  // Alt+Enter on a selected open-tab row toggles mute; every other modified
-  // key is left to the browser.
+  // Alt+Enter on a selected open-tab row toggles mute; Alt+<hotkey> in NORMAL
+  // opens a quick link in a background tab. Every other modified key is left
+  // to the browser. Use event.code so macOS Option-modified letters still map
+  // to their physical key.
   const altEnter = event.altKey && !event.ctrlKey && !event.metaKey && event.key === 'Enter';
-  if (event.ctrlKey || event.metaKey || (event.altKey && !altEnter)) return;
+  const altHotkey =
+    event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !onPrompt &&
+    typeof event.code === 'string' && /^(Key[A-Z]|Digit[0-9])$/.test(event.code);
+  if (event.ctrlKey || event.metaKey || (event.altKey && !altEnter && !altHotkey)) return;
 
   if (onPrompt) {
     onPromptKey(event, input);
@@ -209,6 +214,12 @@ function onKeyDown(event) {
   }
 
   if (state.focus !== FOCUS.NORMAL) return;
+
+  if (altHotkey) {
+    const key = event.code.startsWith('Digit') ? event.code.slice(5).toLowerCase() : event.code.slice(3).toLowerCase();
+    if (linkHandler && linkHandler(key, { alt: true, event })) event.preventDefault();
+    return;
+  }
 
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   const action = registry.find((a) => a.mode === 'normal' && a.key === key && a.run);
@@ -300,6 +311,7 @@ function renderKeysOverlay() {
     );
     rows.push(overlayRow('\u25cf', 'a matching tab is already open', 'enter jumps to it'));
     rows.push(overlayRow('shift', 'open a fresh page instead of jumping', 'quick links'));
+    rows.push(overlayRow('alt', 'open a quick link in a background tab', 'quick links or alt-click'));
     groups.set('Quick links', rows);
   }
 

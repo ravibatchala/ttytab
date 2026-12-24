@@ -299,6 +299,10 @@ export function initLinks() {
   setLinkHandler((key, opts = {}) => {
     const link = linkForHotkey(getState().config?.links, key);
     if (!link) return false;
+    if (opts.alt) {
+      openLink(link, { background: true });
+      return true;
+    }
     openLink(link, { forceFresh: Boolean(opts.shift) });
     return true;
   });

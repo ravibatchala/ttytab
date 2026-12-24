@@ -118,7 +118,7 @@ export async function groupTabsBySite() {
     return 0;
   }
   const label =
-    `grouped ${moved} tabs in ${created.length} ${created.length === 1 ? 'group' : 'groups'}` +
+    `grouped ${moved} ${moved === 1 ? 'tab' : 'tabs'} in ${created.length} ${created.length === 1 ? 'group' : 'groups'}` +
     (failed ? ` \u00b7 ${failed} failed` : '');
   armUndo({
     label,
@@ -148,7 +148,7 @@ export async function groupTabsBySite() {
           // Tab already closed.
         }
       }
-      if (restored < all.length) showToast(`restored ${restored} of ${all.length} tabs`);
+      if (restored < all.length) showToast(`restored ${restored} of ${all.length} ${all.length === 1 ? 'tab' : 'tabs'}`);
     }
   });
   return moved;
@@ -309,7 +309,7 @@ export async function sweepStale() {
   }
 
   armUndo({
-    label: `swept ${stale.length} tabs`,
+    label: `swept ${stale.length} ${stale.length === 1 ? 'tab' : 'tabs'}`,
     undoFn: async () => {
       await recreateTabs(record.tabs, { windowId: ctx.windowId });
       const stored = await getStored('swept');
@@ -396,7 +396,7 @@ export async function discardStale() {
     showToast('nothing to unload');
     return 0;
   }
-  showToast(`unloaded ${unloaded} tabs`);
+  showToast(`unloaded ${unloaded} ${unloaded === 1 ? 'tab' : 'tabs'}`);
   await refreshCounts();
   return unloaded;
 }

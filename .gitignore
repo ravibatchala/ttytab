@@ -1,7 +1,5 @@
-test/
-README.md
-package.json
-package-lock.json
 node_modules/
 web-ext-artifacts/
 .DS_Store
+tools/firefox-probes/*-report.json
+tools/firefox-probes/*-run.log

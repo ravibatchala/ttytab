@@ -82,6 +82,7 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
         return {
           ...s,
           slot,
+          ...(typeof s.tag === 'string' && s.tag ? { tag: s.tag } : {}),
           ...(Number.isInteger(s.pinnedSlot) && s.pinnedSlot >= 1 && s.pinnedSlot <= 3
             ? { pinnedSlot: s.pinnedSlot }
             : {})

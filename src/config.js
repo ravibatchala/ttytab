@@ -39,6 +39,16 @@ import {
   themeCachePatch
 } from './themes.js';
 
+// One-time migration for the v3 default flip: profiles created before the
+// default change stored `keepAfterOpening: false`. Apply the new default once
+// (the marker key is written so a user's later explicit choice is respected).
+export function applyKeepAfterOpeningDefault(config, migrated = false) {
+  if (migrated || !config || config.keepAfterOpening === true) return config;
+  return { ...config, keepAfterOpening: true };
+}
+
+const KEEP_AFTER_OPEN_MIGRATION_KEY = 'ttytab.keepAfterOpening.defaultAppliedV3';
+
 export function defaultConfig() {
   return {
     version: 1,
@@ -1189,7 +1199,18 @@ export function renderConfig() {
 export async function resetAllData() {
   try {
     await browser.storage.local.remove(
-      allDataStorageKeys(['config', 'today', 'swept', 'namedSessions', 'savedPages', 'readArchive', 'readLaterEpoch', 'ownClosed', 'newsCache'])
+      allDataStorageKeys([
+        'config',
+        'today',
+        'swept',
+        'namedSessions',
+        'savedPages',
+        'readArchive',
+        'readLaterEpoch',
+        'ownClosed',
+        'newsCache',
+        KEEP_AFTER_OPEN_MIGRATION_KEY
+      ])
     );
   } catch {
     // ignore
@@ -1371,6 +1392,16 @@ export async function initConfig() {
     await browser.storage.local.remove('newsCache');
   } catch {
     // legacy news cache cleanup is best effort
+  }
+  try {
+    const migration = await browser.storage.local.get(KEEP_AFTER_OPEN_MIGRATION_KEY);
+    if (!migration[KEEP_AFTER_OPEN_MIGRATION_KEY]) {
+      const next = applyKeepAfterOpeningDefault(cfg, false);
+      await browser.storage.local.set({ [KEEP_AFTER_OPEN_MIGRATION_KEY]: true, config: next });
+      cfg = next;
+    }
+  } catch {
+    // Migration is best effort.
   }
   setState({ config: cfg });
   writeCache({
