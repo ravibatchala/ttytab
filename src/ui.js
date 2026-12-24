@@ -433,7 +433,8 @@ function renderLinks(state) {
     btn.setAttribute('aria-label', `Open ${link.name} (${link.url}), key ${link.hotkey}`);
     btn.title = link.url;
     for (const part of quickLinkParts(link)) {
-      btn.append(make('span', part.className, part.text));
+      if (part.className === 'ql-key') btn.append(make('kbd', 'keycap ql-key', part.text));
+      else btn.append(make('span', part.className, part.text));
     }
     if ((link.whenOpen || 'jump') !== 'new' && openIds.has(link.id)) {
       const dot = make('span', 'ql-open-dot');
@@ -525,13 +526,14 @@ export async function initToday() {
 
 let lastFootSig = '';
 
-function footButton({ label, key, ariaLabel, title, className = '', due = '', onClick }) {
+function footButton({ label, key, ariaLabel, title, className = '', due = '', value = '', onClick }) {
   const btn = make('button', `keybtn${className ? ` ${className}` : ''}`);
   btn.type = 'button';
   btn.setAttribute('aria-label', ariaLabel);
   btn.title = title || ariaLabel;
   const text = make('span', 'foot-label');
   text.append(make('span', 'keytext', label));
+  if (value) text.append(make('span', 'today-text', value));
   if (due) text.append(make('span', 'foot-due', due));
   const k = keycap(key);
   k.setAttribute('aria-hidden', 'true');
@@ -613,6 +615,7 @@ function renderFooter(state) {
         ? `Edit today's focus: ${state.today}, press Space then T`
         : "Edit today's focus, press Space then T",
       title: state.today ? `today: ${state.today}` : "Edit today's focus",
+      value: state.today || '',
       className: 'today-btn',
       onClick: () => startTodayEdit()
     });
