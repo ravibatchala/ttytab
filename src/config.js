@@ -1189,7 +1189,7 @@ export function renderConfig() {
 export async function resetAllData() {
   try {
     await browser.storage.local.remove(
-      allDataStorageKeys(['config', 'today', 'swept', 'namedSessions', 'savedPages', 'readArchive', 'readLaterEpoch', 'newsCache'])
+      allDataStorageKeys(['config', 'today', 'swept', 'namedSessions', 'savedPages', 'readArchive', 'readLaterEpoch', 'ownClosed', 'newsCache'])
     );
   } catch {
     // ignore

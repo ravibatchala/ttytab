@@ -316,6 +316,13 @@ export function buildContinue(recentClosed = [], swept = [], now = Date.now(), l
   for (const session of namedOption) {
     if (session && session.origin === 'park') addOwnClosed(session.tabs, session.createdAt);
   }
+  for (const marker of Array.isArray(options.ownClosed) ? options.ownClosed : []) {
+    if (!marker || !Number.isFinite(marker.at) || !Array.isArray(marker.urls)) continue;
+    for (const url of marker.urls) {
+      if (!ownClosedUrls.has(url)) ownClosedUrls.set(url, []);
+      ownClosedUrls.get(url).push(marker.at);
+    }
+  }
   const isOwnCloseEntry = (tabs, time) => {
     if (!ownClosedUrls.size || !tabs.length) return false;
     return tabs.every((tab) => {
@@ -437,6 +444,43 @@ function configLimits() {
   };
 }
 
+const OWN_CLOSED_RETENTION_MS = 7 * DAY;
+const OWN_CLOSED_MAX = 100;
+
+// Batches of tabs the extension itself closed (park/sweep/dupe/undo). Firefox
+// also records those tabs in sessions.getRecentlyClosed; URL + close-time
+// markers let Continue ignore only entries created by our own close, even
+// after reloads, without hiding later manual closes of the same URL.
+export async function markOwnClosedTabs(tabs, at = Date.now()) {
+  const urls = [
+    ...new Set(
+      (Array.isArray(tabs) ? tabs : [])
+        .map((tab) => normalizeUrl(tab && tab.url))
+        .filter(Boolean)
+    )
+  ];
+  if (!urls.length) return false;
+  const stored = await getStored('ownClosed');
+  const list = Array.isArray(stored.ownClosed) ? stored.ownClosed : [];
+  const cutoff = at - OWN_CLOSED_RETENTION_MS;
+  const cleaned = list
+    .filter((entry) => entry && Number.isFinite(entry.at) && entry.at >= cutoff && Array.isArray(entry.urls))
+    .filter((entry) => entry.urls.some((url) => typeof url === 'string' && url))
+    .slice(0, OWN_CLOSED_MAX - 1);
+  await setStored({ ownClosed: [{ at, urls }, ...cleaned] });
+  return true;
+}
+
+export async function loadOwnClosed(now = Date.now()) {
+  const stored = await getStored('ownClosed');
+  const list = Array.isArray(stored.ownClosed) ? stored.ownClosed : [];
+  const cutoff = now - OWN_CLOSED_RETENTION_MS;
+  return list
+    .filter((entry) => entry && Number.isFinite(entry.at) && entry.at >= cutoff && Array.isArray(entry.urls))
+    .map((entry) => ({ at: entry.at, urls: entry.urls.filter((url) => typeof url === 'string' && url) }))
+    .filter((entry) => entry.urls.length);
+}
+
 export async function loadSwept() {
   const { max, retentionDays } = configLimits();
   const stored = await getStored('swept');
@@ -454,11 +498,13 @@ export async function refreshContinue() {
   recent = filterClosedSessionsByContext(recent, context.incognito);
   const swept = await loadSwept();
   const namedSessions = await loadNamedSessions();
+  const ownClosed = await loadOwnClosed();
   const st = getState();
   const slots = buildContinue(recent, swept, Date.now(), 3, {
     extensionUrl: runtimeNewTabUrl(),
     savedPages: Array.isArray(st.savedPages) ? st.savedPages : [],
     namedSessions,
+    ownClosed,
     reviewDays: reviewDaysFor(st.config)
   });
   setState({ continueSlots: slots, swept, namedSessions });
@@ -509,6 +555,7 @@ export async function restoreSwept(id, { keepRecord = false } = {}) {
     armUndo({
       label: `restored ${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`,
       undoFn: async () => {
+        await markOwnClosedTabs(tabs);
         for (const tabId of createdIds) {
           try {
             await browser.tabs.remove(tabId);
@@ -642,6 +689,7 @@ export async function parkTabs(rawName = '') {
     );
     await setStored({ swept: next });
   }
+  await markOwnClosedTabs(candidates);
   try {
     await browser.tabs.remove(candidates.map((t) => t.id));
   } catch {

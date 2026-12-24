@@ -9,7 +9,7 @@ import { normalizeUrl, filterTabsByContext } from './ranking.js';
 import { currentTabContext } from './recents.js';
 
 export { normalizeUrl, currentTabContext };
-import { pruneSwept, refreshContinue } from './sessions.js';
+import { pruneSwept, refreshContinue, markOwnClosedTabs } from './sessions.js';
 import { armUndo } from './undo.js';
 
 const UNDO_WINDOW = 10000;
@@ -301,6 +301,7 @@ export async function sweepStale() {
   };
 
   await saveSweptRecord(record);
+  await markOwnClosedTabs(stale);
   try {
     await browser.tabs.remove(stale.map((t) => t.id));
   } catch {
@@ -342,6 +343,7 @@ export async function closeDuplicates() {
   }
 
   const closedTabs = toClose.map((t) => ({ url: t.url }));
+  await markOwnClosedTabs(toClose);
   try {
     await browser.tabs.remove(toClose.map((t) => t.id));
   } catch {
@@ -357,6 +359,7 @@ export async function closeDuplicates() {
     }
   });
   await refreshCounts();
+  await refreshContinue();
   return toClose.length;
 }
 

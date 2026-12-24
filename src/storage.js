@@ -108,7 +108,8 @@ export const DATA_STORAGE_KEYS = [
   'namedSessions',
   'savedPages',
   'readArchive',
-  'readLaterEpoch'
+  'readLaterEpoch',
+  'ownClosed'
 ];
 const PRIVATE_KEYS = new Set(DATA_STORAGE_KEYS);
 
