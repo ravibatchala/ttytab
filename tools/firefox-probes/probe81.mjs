@@ -68,7 +68,7 @@ const inspectFooter = () => content(`
     };
   });
   const cols = [...document.querySelectorAll('.foot-actions-col')].map((c) => ({ rect: box(c), display: getComputedStyle(c).display, buttons: [...c.querySelectorAll('.keybtn')].map((b) => b.querySelector('.foot-label')?.textContent.replace(/\\s+/g, ' ').trim() || '') }));
-  const statEls = [...document.querySelectorAll('#foot-status .foot-stats > span')].map((e) => ({ cls: e.className, text: e.textContent.trim() }));
+  const statEls = [...document.querySelectorAll('#foot-status .foot-stats > *')].map((e) => ({ cls: e.className, text: e.textContent.trim() }));
   const note = document.getElementById('continue-note');
   const emptyAction = document.querySelector('#continue-body .empty-action');
   const label = document.getElementById('continue-label');

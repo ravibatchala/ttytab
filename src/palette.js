@@ -17,9 +17,9 @@ import {
 } from './parse.js';
 import { rankWithBonus, rankAll, isOwnNewTab, filterTabsByContext } from './ranking.js';
 import { calcResult } from './calc.js';
-import { setPaletteHooks, registerKey } from './keys.js';
+import { setPaletteHooks, registerKey, openKeysOverlay } from './keys.js';
 import { FOCUS, enterInsert } from './focus.js';
-import { writeCache, dismissHintRow } from './storage.js';
+import { writeCache, dismissHintRow, CMDRECENTS_KEY } from './storage.js';
 import {
   recentTabs,
   recentRows,
@@ -188,6 +188,15 @@ export function urlRow(query, href) {
 // --- slash commands -------------------------------------------------------
 
 const commands = [
+  {
+    name: 'help',
+    aliases: ['?', 'keys'],
+    usage: '/help',
+    description: 'Show the full keymap and command list',
+    run: () => {
+      openKeysOverlay();
+    }
+  },
   { name: 'tabs', usage: '/tabs <q>', description: 'Search open tabs only', scoped: 'tabs', takesArg: true },
   { name: 'hist', usage: '/hist <q>', description: 'Search history only', scoped: 'hist', takesArg: true },
   { name: 'bm', usage: '/bm <q>', description: 'Search bookmarks only', scoped: 'bm', takesArg: true },
@@ -196,6 +205,24 @@ const commands = [
     usage: '/audio',
     description: 'List audible or muted tabs; Enter jumps to the tab',
     build: (arg, src, now) => audioRows(src.tabs, src.currentId, now)
+  },
+  {
+    name: 'close',
+    usage: '/close',
+    description: 'Close the highlighted open tab',
+    run: async () => {
+      const row = getLastHighlightedRow();
+      if (!row || row.kind !== 'tab' || !row.payload) {
+        showToast('select an open tab first');
+        return;
+      }
+      try {
+        await browser.tabs.remove(row.payload.id);
+        showToast(`closed ${row.title || 'tab'}`);
+      } catch {
+        showToast('tab is already closed');
+      }
+    }
   },
   {
     name: 'copy',
@@ -216,6 +243,44 @@ export function registerCommand(cmd) {
   else commands.push(entry);
 }
 
+export const CMD_RECENTS_MAX = 8;
+
+// Recently run commands float to the top of slash suggestions; the rest keep
+// their declared order.
+export function orderCommands(list, recent = []) {
+  const items = Array.isArray(list) ? list : [];
+  if (!Array.isArray(recent) || !recent.length) return items.slice();
+  const rank = new Map();
+  for (const name of recent) {
+    if (typeof name === 'string' && !rank.has(name)) rank.set(name, rank.size);
+  }
+  const used = items.filter((c) => rank.has(c.name)).sort((a, b) => rank.get(a.name) - rank.get(b.name));
+  const rest = items.filter((c) => !rank.has(c.name));
+  return [...used, ...rest];
+}
+
+function readRecentCommands() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = JSON.parse(localStorage.getItem(CMDRECENTS_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((n) => typeof n === 'string' && n) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberCommand(name) {
+  if (typeof name !== 'string' || !name) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const current = readRecentCommands();
+    const next = [name, ...current.filter((n) => n !== name)].slice(0, CMD_RECENTS_MAX);
+    localStorage.setItem(CMDRECENTS_KEY, JSON.stringify(next));
+  } catch {
+    // A disabled localStorage only loses command recents.
+  }
+}
+
 function findCommand(name) {
   const key = String(name ?? '').toLowerCase();
   return commands.find((c) => c.name === key || (Array.isArray(c.aliases) && c.aliases.includes(key))) || null;
@@ -234,7 +299,7 @@ export function shouldOpenPalette(query, rowCount, focus) {
 
 function commandListRows(typed, now, src) {
   const prefixStart = 1;
-  const typedRows = commands
+  const typedRows = orderCommands(commands, readRecentCommands())
     .filter((c) => c.name.startsWith(typed))
     .map((c) => {
       const positions = Array.from({ length: typed.length }, (_, i) => prefixStart + i);
@@ -539,6 +604,8 @@ function scheduleHistorySearch(q) {
   }, 60);
 }
 
+let lastQuery = '';
+
 export function setQuery(value) {
   const q = value ?? '';
   if (getState().query === q) return;
@@ -547,6 +614,7 @@ export function setQuery(value) {
   clearTimeout(historyTimer);
   historySeq++;
   const trimmed = q.trim();
+  if (trimmed) lastQuery = trimmed;
   if (trimmed && !trimmed.startsWith('/')) scheduleHistorySearch(trimmed);
 }
 
@@ -590,7 +658,6 @@ async function closeSelf() {
   try {
     await browser.tabs.remove(id);
   } catch {
-    // already gone
   }
 }
 
@@ -603,7 +670,6 @@ export async function openUrl(url, newTab = false) {
       await browser.tabs.create(props);
       await closeSelf();
     } catch {
-      // ignore
     }
     return;
   }
@@ -612,7 +678,6 @@ export async function openUrl(url, newTab = false) {
   try {
     await browser.tabs.update(id, { url });
   } catch {
-    // ignore
   }
 }
 
@@ -624,7 +689,6 @@ export async function openTabResult(payload) {
     if (payload.windowId != null) await browser.windows.update(payload.windowId, { focused: true });
     await closeSelf();
   } catch {
-    // tab vanished
   }
 }
 
@@ -641,7 +705,6 @@ export async function searchWeb(query, newTab = false) {
       await browser.tabs.update(tab.id, { active: true });
       await closeSelf();
     } catch {
-      // ignore
     }
     return;
   }
@@ -649,7 +712,6 @@ export async function searchWeb(query, newTab = false) {
   try {
     await browser.search.search(tabId == null ? { query } : { query, tabId });
   } catch {
-    // ignore
   }
 }
 
@@ -736,7 +798,6 @@ async function currentWindowTabsForCopy() {
       const self = await browser.tabs.getCurrent();
       if (self) windowId = self.windowId;
     } catch {
-      // ignore
     }
   }
   if (windowId == null) {
@@ -744,7 +805,6 @@ async function currentWindowTabsForCopy() {
       const [active] = await browser.tabs.query({ active: true, currentWindow: true });
       if (active) windowId = active.windowId;
     } catch {
-      // ignore
     }
   }
   let tabs = [];
@@ -805,6 +865,7 @@ async function copyResult(value) {
 export async function runCommand(name, arg = '') {
   const cmd = findCommand(name);
   if (!cmd || typeof cmd.run !== 'function') return;
+  rememberCommand(cmd.name);
   dismissHintRow();
   if (!getState().hintDismissed) setState({ hintDismissed: true });
   await cmd.run(arg);
@@ -903,7 +964,19 @@ export async function initPalette() {
     open: openSelected,
     clear: clearQuery,
     toggleMute: toggleSelectedMute,
-    complete: (text) => fillPrompt(text)
+    complete: (text) => fillPrompt(text),
+    recall: () => {
+      if (!lastQuery) return false;
+      fillPrompt(lastQuery);
+      return true;
+    }
+  });
+  registerKey({
+    id: 'cmd-help',
+    display: '/help',
+    label: 'Show the full keymap and command list',
+    group: 'Slash commands',
+    mode: 'command'
   });
   registerKey({
     id: 'cmd-tabs',
@@ -930,6 +1003,13 @@ export async function initPalette() {
     id: 'cmd-audio',
     display: '/audio',
     label: 'List audible or muted tabs',
+    group: 'Slash commands',
+    mode: 'command'
+  });
+  registerKey({
+    id: 'cmd-close',
+    display: '/close',
+    label: 'Close the highlighted open tab',
     group: 'Slash commands',
     mode: 'command'
   });
@@ -974,10 +1054,10 @@ export async function initPalette() {
       const idx = sources.tabs.findIndex((t) => t.id === tabId);
       if (idx >= 0) sources.tabs[idx] = { ...sources.tabs[idx], ...tab };
       else sources.tabs.push(tab);
-      refreshIfNeeded();
+      const info = changeInfo || {};
+      if (info.title || info.url || info.audible !== undefined || info.mutedInfo) refreshIfNeeded();
     });
   } catch {
-    // listener registration is best effort
   }
 
   let lastFocus = getState().focus;

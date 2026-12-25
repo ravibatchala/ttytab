@@ -2,7 +2,7 @@
 // page paints them as CSS custom properties so every surface shares one source.
 // Pure module: no DOM, no browser APIs.
 
-export const CUSTOM_KEYS = ['bg', 'panel', 'line', 'text', 'dim', 'accent', 'selected', 'off'];
+export const CUSTOM_KEYS = ['bg', 'panel', 'line', 'text', 'dim', 'accent', 'danger', 'selected', 'off'];
 // Container colour tokens were removed in v3. Old custom themes may still
 // carry them; validation ignores these names silently.
 export const LEGACY_TOKENS = [
@@ -32,6 +32,7 @@ export const THEMES = {
       text: '#e8e6e1',
       dim: '#8f8c85',
       accent: '#ff8a3d',
+      danger: '#e5675a',
       selected: '#24211d',
       off: '#55534e',
     }
@@ -46,6 +47,7 @@ export const THEMES = {
       text: '#1b1b1a',
       dim: '#6b6a66',
       accent: '#c2410c',
+      danger: '#b42318',
       selected: '#efede8',
       off: '#b5b2aa',
     }
@@ -60,6 +62,7 @@ export const THEMES = {
       text: '#cdd6f4',
       dim: '#a6adc8',
       accent: '#fab387',
+      danger: '#f38ba8',
       selected: '#313244',
       off: '#6c7086',
     }
@@ -74,6 +77,7 @@ export const THEMES = {
       text: '#42455c',
       dim: '#5f6278',
       accent: '#b93c08',
+      danger: '#c50a33',
       selected: '#dce0e8',
       off: '#9ca0b0',
     }
@@ -88,6 +92,7 @@ export const THEMES = {
       text: '#eceff4',
       dim: '#b5bccd',
       accent: '#88c0d0',
+      danger: '#ef9aa1',
       selected: '#434c5e',
       off: '#5e687a',
     }
@@ -102,6 +107,7 @@ export const THEMES = {
       text: '#ebdbb2',
       dim: '#aea08b',
       accent: '#fe8019',
+      danger: '#ff7d6a',
       selected: '#3c3836',
       off: '#6b6159',
     }
@@ -116,6 +122,7 @@ export const THEMES = {
       text: '#3c3836',
       dim: '#5e5749',
       accent: '#af3a03',
+      danger: '#9d0006',
       selected: '#ebdbb2',
       off: '#a29680',
     }
@@ -130,6 +137,7 @@ export const THEMES = {
       text: '#c0caf5',
       dim: '#9aa5ce',
       accent: '#7aa2f7',
+      danger: '#f7768e',
       selected: '#2f3549',
       off: '#565f89',
     }
@@ -144,6 +152,7 @@ export const THEMES = {
       text: '#073642',
       dim: '#4f646a',
       accent: '#b5410e',
+      danger: '#b7251f',
       selected: '#e7e0cc',
       off: '#93a1a1',
     }
@@ -469,6 +478,8 @@ export const CONTRAST_PAIRS = [
   { fg: 'accent', bg: 'bg', min: 4.5 },
   { fg: 'accent', bg: 'panel', min: 4.5 },
   { fg: 'accent', bg: 'selected', min: 3 },
+  { fg: 'danger', bg: 'bg', min: 4.5 },
+  { fg: 'danger', bg: 'panel', min: 4.5 },
   { fg: 'dim', bg: 'bg', min: 4.5 },
   { fg: 'dim', bg: 'panel', min: 4.5 },
   { fg: 'dim', bg: 'selected', min: 4.5 }

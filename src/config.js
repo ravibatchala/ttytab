@@ -51,6 +51,7 @@ export function defaultConfig() {
     theme: 'auto',
     customTheme: { mode: 'dark', tokens: {} },
     clock12h: false,
+    dateFormat: 'terminal',
     staleDays: 3,
     tabScope: 'window',
     jumpToExisting: true,
@@ -68,7 +69,7 @@ export function defaultConfig() {
   };
 }
 
-const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'showSingleClosedTabs', 'links', 'bangs', 'bangsEnabled', 'showHints', 'showSingleClosedTabs', 'uiScale'];
+const KNOWN_KEYS = ['version', 'theme', 'customTheme', 'clock12h', 'dateFormat', 'staleDays', 'tabScope', 'jumpToExisting', 'sweptMax', 'sweptRetentionDays', 'recentTabCount', 'readLaterReviewDays', 'keepAfterOpening', 'showSingleClosedTabs', 'links', 'bangs', 'bangsEnabled', 'showHints', 'uiScale'];
 const MAX_LINKS = 30;
 
 function isPlainObject(v) {
@@ -138,6 +139,7 @@ export function validateConfig(raw) {
   if (!THEME_CHOICES.includes(raw.theme)) errors.push('theme: must be auto, a theme id, firefox or custom');
   const customTheme = validateCustomTheme(raw.customTheme, errors);
   if (typeof raw.clock12h !== 'boolean') errors.push('clock12h: must be true or false');
+  if (!['terminal', 'locale'].includes(raw.dateFormat)) errors.push('dateFormat: must be terminal or locale');
   if (!isIntIn(raw.staleDays, 1, 30)) errors.push('staleDays: must be a whole number from 1 to 30');
   if (!['window', 'all'].includes(raw.tabScope)) errors.push('tabScope: must be window or all');
   if (typeof raw.jumpToExisting !== 'boolean') errors.push('jumpToExisting: must be true or false');
@@ -166,6 +168,7 @@ export function validateConfig(raw) {
       theme: raw.theme,
       customTheme,
       clock12h: raw.clock12h,
+      dateFormat: raw.dateFormat,
       staleDays: raw.staleDays,
       tabScope: raw.tabScope,
       jumpToExisting: raw.jumpToExisting,
@@ -226,6 +229,7 @@ export function applyConfig(config) {
   writeCache({
     ...themeCachePatch(config, prefersDarkScheme(), getState().firefoxTheme),
     clock12h: config.clock12h,
+    dateFormat: config.dateFormat,
     links: config.links,
     showHints: config.showHints,
     uiScale: config.uiScale
@@ -799,6 +803,14 @@ function buildGeneralSection(cfg) {
     String(cfg.clock12h),
     (v) => updateConfig((c) => { c.clock12h = v === 'true'; })
   );
+  const dateFormat = selectControl(
+    [
+      { value: 'terminal', label: 'terminal (thu dec 24)' },
+      { value: 'locale', label: 'system locale' }
+    ],
+    cfg.dateFormat,
+    (v) => updateConfig((c) => { c.dateFormat = v; })
+  );
   const hints = selectControl(
     [
       { value: 'auto', label: 'auto (first 5 opens)' },
@@ -832,6 +844,7 @@ function buildGeneralSection(cfg) {
   return section('General', [
     row('theme', themeField),
     row('clock', clock),
+    row('date format', dateFormat, 'dateFormat: terminal keeps the lowercase monospace date; locale uses the browser language'),
     row('hint row', hints, 'showHints: auto shows the first 5 page opens and hides after any slash command; always or never override'),
     row('layout size', scale, 'uiScale: compact / normal / wide text scale and column width')
   ]);
@@ -1002,6 +1015,17 @@ export function buildDataSection() {
   actions.append(buttons);
 
   const children = [actions];
+
+  const reclaimed = getState().reclaimedTabs || 0;
+  if (reclaimed > 0) {
+    children.push(
+      make(
+        'p',
+        'cfg-hint cfg-reclaimed',
+        `reclaimed locally: ${reclaimed} ${reclaimed === 1 ? 'tab' : 'tabs'} cleaned up or deduplicated`
+      )
+    );
+  }
 
   const savedRow = make('div', 'cfg-row');
   savedRow.append(make('span', 'cfg-label', 'saved data'));
@@ -1250,7 +1274,7 @@ export async function resetAllData() {
     await browser.storage.local.remove(
       allDataStorageKeys([
         'config',
-        'today',
+        'reclaimedStats',
         'swept',
         'namedSessions',
         'savedPages',
@@ -1263,15 +1287,13 @@ export async function resetAllData() {
       ])
     );
   } catch {
-    // ignore
   }
   clearCache();
   const cfg = defaultConfig();
   await setStored({ config: cfg });
   setState({
     config: cfg,
-    today: '',
-    todayEditing: false,
+    reclaimedTabs: 0,
     swept: [],
     namedSessions: [],
     savedPages: [],
@@ -1283,7 +1305,14 @@ export async function resetAllData() {
     hintOpens: 1,
     hintDismissed: false
   });
-  writeCache({ ...themeCachePatch(cfg), clock12h: false, links: cfg.links, showHints: cfg.showHints, uiScale: cfg.uiScale, today: '' });
+  writeCache({
+    ...themeCachePatch(cfg),
+    clock12h: false,
+    dateFormat: 'terminal',
+    links: cfg.links,
+    showHints: cfg.showHints,
+    uiScale: cfg.uiScale
+  });
   importErrors = [];
   rawErrors = [];
   rawMode = false;
@@ -1419,7 +1448,7 @@ export async function initConfig() {
   }
 
   const stored = await getStored('config');
-  const cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
+  let cfg = stored.config ? coerceConfig(stored.config) : defaultConfig();
   if (!stored.config) {
     await setStored({ config: cfg });
   } else if (JSON.stringify(stored.config) !== JSON.stringify(cfg)) {
@@ -1431,6 +1460,19 @@ export async function initConfig() {
   } catch {
     // legacy news cache cleanup is best effort
   }
+  // The Today note feature was removed; drop its stored keys (including the
+  // private-window variants) once so old profiles do not keep dead data.
+  try {
+    await browser.storage.local.remove([
+      'today',
+      'todayDay',
+      'todayHistory',
+      'priv:today',
+      'priv:todayDay',
+      'priv:todayHistory'
+    ]);
+  } catch {
+  }
   try {
     const migration = await browser.storage.local.get(KEEP_AFTER_OPEN_MIGRATION_KEY);
     if (!migration[KEEP_AFTER_OPEN_MIGRATION_KEY]) {
@@ -1439,12 +1481,12 @@ export async function initConfig() {
       cfg = next;
     }
   } catch {
-    // Migration is best effort.
   }
   setState({ config: cfg });
   writeCache({
     ...themeCachePatch(cfg, prefersDarkScheme(), getState().firefoxTheme),
     clock12h: cfg.clock12h,
+    dateFormat: cfg.dateFormat,
     links: cfg.links,
     showHints: cfg.showHints,
     uiScale: cfg.uiScale

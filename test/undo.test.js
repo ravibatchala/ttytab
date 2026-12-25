@@ -5,7 +5,7 @@ import { getState, showToast, hideToast } from '../src/state.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('a new destructive action replaces the single undo slot', async () => {
+test('new destructive actions stack and u walks back through them', async () => {
   const calls = [];
   armUndo({ label: 'first action', undoFn: async () => calls.push('first'), duration: 500 });
   const slot = getPendingUndo();
@@ -20,8 +20,29 @@ test('a new destructive action replaces the single undo slot', async () => {
   assert.equal(getState().toast.text, 'second action');
   assert.equal(await undoLast(), true);
   assert.deepEqual(calls, ['second']);
+  // The earlier entry is still available; its toast re-arms for a second u.
+  assert.equal(getPendingUndo().label, 'first action');
+  assert.equal(getState().toast.text, 'first action');
+  assert.equal(getState().toast.undo, true);
+  assert.equal(await undoLast(), true);
+  assert.deepEqual(calls, ['second', 'first']);
   assert.equal(getPendingUndo(), null);
   assert.equal(getState().toast, null);
+  assert.equal(await undoLast(), false);
+  assert.equal(getState().toast.text, 'nothing to undo');
+  hideToast();
+});
+
+test('the undo stack is capped at its limit', async () => {
+  clearUndo();
+  hideToast();
+  for (let i = 0; i < 12; i += 1) {
+    armUndo({ label: `action ${i}`, undoFn: async () => {}, duration: 5000 });
+  }
+  let count = 0;
+  while (await undoLast()) count += 1;
+  assert.equal(count, 8);
+  hideToast();
 });
 
 test('undo expires after its window and hides the slot', async () => {

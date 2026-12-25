@@ -90,11 +90,18 @@ test('uiScale defaults to normal and validates compact / normal / wide', () => {
   assert.equal(coerceConfig(legacy).uiScale, 'normal');
 });
 
-test('manifest overrides new tabs and homepage with the bundled ttytab page', () => {
+test('manifest overrides only the new tab with the bundled raster icons', () => {
   const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.chrome_url_overrides.newtab, 'ttytab/ttytab.html');
-  assert.deepEqual(manifest.chrome_settings_overrides, { homepage: 'ttytab/ttytab.html' });
+  // The redundant homepage override (and its install prompt) is intentionally gone.
+  assert.equal('chrome_settings_overrides' in manifest, false);
+  // Android is not declared until a touch UI exists.
+  assert.equal('gecko_android' in manifest.browser_specific_settings, false);
   assert.equal(fs.existsSync(new URL('../ttytab/ttytab.html', import.meta.url)), true);
+  for (const size of ['16', '32', '48', '96', '128']) {
+    assert.equal(manifest.icons[size], `icons/icon-${size}.png`);
+    assert.equal(fs.existsSync(new URL(`../icons/icon-${size}.png`, import.meta.url)), true, size);
+  }
   const icon = fs.readFileSync(new URL('../icons/icon.svg', import.meta.url), 'utf8');
   assert.match(icon, /fill='#262523'/);
   assert.match(icon, /stroke='#57534E'/);
@@ -308,4 +315,35 @@ test('keepAfterOpening default migration only applies once to legacy false', () 
   assert.equal(applyKeepAfterOpeningDefault(legacy, false).keepAfterOpening, true);
   assert.equal(applyKeepAfterOpeningDefault(legacy, true).keepAfterOpening, false);
   assert.equal(applyKeepAfterOpeningDefault({ ...defaultConfig(), keepAfterOpening: true }, false).keepAfterOpening, true);
+});
+
+test('dateFormat defaults to terminal and accepts terminal or locale', () => {
+  assert.equal(defaultConfig().dateFormat, 'terminal');
+  for (const good of ['terminal', 'locale']) {
+    const res = validateConfig(validRaw({ dateFormat: good }));
+    assert.equal(res.ok, true, good);
+    assert.equal(res.config.dateFormat, good);
+  }
+  for (const bad of ['iso', '', 1, null, true]) {
+    const res = validateConfig(validRaw({ dateFormat: bad }));
+    assert.equal(res.ok, false, String(bad));
+    assert.ok(res.errors.some((e) => e.startsWith('dateFormat:')), String(bad));
+  }
+  const legacy = { ...defaultConfig() };
+  delete legacy.dateFormat;
+  assert.equal(coerceConfig(legacy).dateFormat, 'terminal');
+  // validateConfig still rejects duplicates-free known keys only.
+  const res = validateConfig({ ...defaultConfig(), showSingleClosedTabs: true });
+  assert.equal(res.ok, true);
+});
+
+test('manifest declares the toolbar action and shortcut commands without widening permissions', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.action.default_title, 'Open ttytab');
+  assert.equal(manifest.action.default_icon['32'], 'icons/icon-32.png');
+  assert.deepEqual(Object.keys(manifest.commands).sort(), ['open-saved', 'open-ttytab']);
+  assert.equal(manifest.commands['open-saved'].suggested_key.default, 'Alt+Shift+S');
+  assert.equal('optional_permissions' in manifest, false);
+  assert.equal('host_permissions' in manifest, false);
+  assert.equal('optional_host_permissions' in manifest, false);
 });

@@ -1,21 +1,35 @@
 // Subsequence fuzzy matching with bonuses for consecutive characters and
 // word starts. Pure functions only.
 
+const LOWER_CACHE_MAX = 2000;
+const lowerCache = new Map();
+
+function lowerCached(text) {
+  let lower = lowerCache.get(text);
+  if (lower === undefined) {
+    lower = text.toLowerCase();
+    if (lowerCache.size >= LOWER_CACHE_MAX) lowerCache.clear();
+    lowerCache.set(text, lower);
+  }
+  return lower;
+}
+
 function isWordStart(text, i) {
   if (i === 0) return true;
-  const prev = text[i - 1];
-  const cur = text[i];
-  if (!/[A-Za-z0-9]/.test(prev)) return true;
-  if (/[a-z]/.test(prev) && /[A-Z]/.test(cur)) return true;
-  return false;
+  const prev = text.charCodeAt(i - 1);
+  const cur = text.charCodeAt(i);
+  const prevLower = prev >= 97 && prev <= 122;
+  const prevAlnum = prevLower || (prev >= 65 && prev <= 90) || (prev >= 48 && prev <= 57);
+  if (!prevAlnum) return true;
+  return prevLower && cur >= 65 && cur <= 90;
 }
 
 export function fuzzyMatch(query, text) {
-  const q = String(query ?? '').toLowerCase();
+  const q = lowerCached(String(query ?? ''));
   const t = String(text ?? '');
   if (!q || !t) return null;
 
-  const lower = t.toLowerCase();
+  const lower = lowerCached(t);
   const positions = [];
   let score = 0;
   let qi = 0;

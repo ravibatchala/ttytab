@@ -222,7 +222,6 @@ export async function openLink(link, { forceFresh = false, background = false } 
       if (ctx.windowId != null) props.windowId = ctx.windowId;
       await browser.tabs.create(props);
     } catch {
-      // ignore
     }
     return;
   }
@@ -253,7 +252,6 @@ export async function openLink(link, { forceFresh = false, background = false } 
   try {
     await browser.tabs.update(ctx.tabId, { url: link.url });
   } catch {
-    // ignore
   }
 }
 
@@ -323,7 +321,6 @@ export function initLinks() {
     try {
       browser.tabs[evt].addListener(scheduleOpenLinks);
     } catch {
-      // ignore missing event
     }
   }
   subscribe((state) => {

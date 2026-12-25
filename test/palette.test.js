@@ -22,7 +22,9 @@ import {
   formatMarkdownLink,
   formatCopyAll,
   shouldOpenPalette,
-  muteRows
+  muteRows,
+  orderCommands,
+  CMD_RECENTS_MAX
 } from '../src/palette.js';
 
 const now = Date.UTC(2026, 11, 20, 12, 0, 0);
@@ -403,4 +405,22 @@ test('slash command Tab completion fills the command word only', () => {
   assert.equal(slashCompletion('/', fill('/park ')), null);
   assert.equal(slashCompletion('/pa', { tag: 'web', kind: 'web' }), null);
   assert.equal(slashCompletion('/pa', null), null);
+});
+
+test('recently used commands float to the top of slash suggestions', () => {
+  const list = [{ name: 'tabs' }, { name: 'hist' }, { name: 'bm' }, { name: 'read' }, { name: 'park' }];
+  assert.deepEqual(orderCommands(list).map((c) => c.name), ['tabs', 'hist', 'bm', 'read', 'park']);
+  assert.deepEqual(orderCommands(list, ['read']).map((c) => c.name), ['read', 'tabs', 'hist', 'bm', 'park']);
+  assert.deepEqual(
+    orderCommands(list, ['park', 'bm', 'read']).map((c) => c.name),
+    ['park', 'bm', 'read', 'tabs', 'hist']
+  );
+  // Unknown recent names are ignored and duplicates keep the first position.
+  assert.deepEqual(orderCommands(list, ['gone', 'hist', 'hist']).map((c) => c.name), ['hist', 'tabs', 'bm', 'read', 'park']);
+  assert.deepEqual(orderCommands(null, ['x']), []);
+  assert.equal(CMD_RECENTS_MAX, 8);
+  // The original list is never mutated.
+  const before = list.map((c) => c.name);
+  orderCommands(list, ['read']);
+  assert.deepEqual(list.map((c) => c.name), before);
 });

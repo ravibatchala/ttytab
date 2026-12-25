@@ -4,30 +4,25 @@
   "version": "3.0.0",
   "description": "A keyboard-first new tab that keeps your tabs under control. Everything stays local.",
   "icons": {
-    "16": "icons/icon.svg",
-    "32": "icons/icon.svg",
-    "48": "icons/icon.svg",
-    "96": "icons/icon.svg"
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
   },
   "browser_specific_settings": {
     "gecko": {
       "id": "ttytab@ravibatchala",
-      "strict_min_version": "140.0",
+      "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": [
           "none"
         ]
       }
-    },
-    "gecko_android": {
-      "strict_min_version": "142.0"
     }
   },
   "chrome_url_overrides": {
     "newtab": "ttytab/ttytab.html"
-  },
-  "chrome_settings_overrides": {
-    "homepage": "ttytab/ttytab.html"
   },
   "background": {
     "scripts": [
@@ -46,6 +41,29 @@
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "action": {
+    "default_title": "Open ttytab",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png"
+    }
+  },
+  "commands": {
+    "open-ttytab": {
+      "suggested_key": {
+        "default": "Alt+Shift+T"
+      },
+      "description": "Open a new ttytab page"
+    },
+    "open-saved": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Open ttytab with the saved library"
+    }
   },
   "omnibox": {
     "keyword": "tt"

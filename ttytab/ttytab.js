@@ -1,4 +1,4 @@
-import { initUI, applyTheme, applyTokens, initToday } from '../src/ui.js';
+import { initUI, applyTheme, applyTokens } from '../src/ui.js';
 import { initConfig } from '../src/config.js';
 import { initFocus } from '../src/focus.js';
 import { initKeys } from '../src/keys.js';
@@ -8,12 +8,10 @@ import { initTabDebt } from '../src/tabdebt.js';
 import { initLinks } from '../src/links.js';
 import { initReadLater } from '../src/readlater.js';
 import { initUndo } from '../src/undo.js';
-import { readCache, readHintDismissed, recordHintOpen, readWelcomeSeen, readParkTipDismissed } from '../src/storage.js';
+import { readCache, readHintDismissed, recordHintOpen, readWelcomeSeen, readParkTipDismissed, readLeaderUsed } from '../src/storage.js';
 import { setState } from '../src/state.js';
 import { normalizeThemeChoice, TOKEN_KEYS, isHexColor } from '../src/themes.js';
 import { readCacheEntries, recentRows } from '../src/recents.js';
-
-const startedAt = performance.now();
 
 // Paint from the synchronous localStorage cache first: theme, clock format,
 // quick links, today line, last counts and last continue slots. Everything is
@@ -47,6 +45,7 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
         ? cache.customTheme
         : { mode: 'dark', tokens: {} },
     clock12h: Boolean(cache.clock12h),
+    dateFormat: cache.dateFormat === 'locale' ? 'locale' : 'terminal',
     links: Array.isArray(cache.links)
       ? cache.links.filter(
           (l) =>
@@ -58,7 +57,6 @@ if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
         )
       : []
   };
-  if (typeof cache.today === 'string') seed.today = cache.today.slice(0, 80);
   if (cache.counts && typeof cache.counts === 'object' && Number.isFinite(cache.counts.tabs)) {
     seed.counts = {
       tabs: Math.max(0, Math.floor(cache.counts.tabs)),
@@ -106,6 +104,7 @@ const hintState = recordHintOpen();
 seed.hintOpens = hintState.opens;
 seed.hintDismissed = hintState.dismissed;
 if (readHintDismissed()) seed.firstRunHint = false;
+if (readLeaderUsed()) seed.leaderUsed = true;
 if (!readWelcomeSeen()) seed.welcomeOpen = true;
 if (readParkTipDismissed()) seed.parkTipDismissed = true;
 if (Object.keys(seed).length) setState(seed);
@@ -121,9 +120,4 @@ initPalette();
 initSessions();
 initTabDebt();
 initLinks();
-initToday();
 initReadLater();
-
-requestAnimationFrame(() => {
-  console.debug(`[ttytab] first paint ${Math.round(performance.now())}ms (boot ${(startedAt).toFixed(1)}ms, ${cache ? 'cache hit' : 'cold'})`);
-});

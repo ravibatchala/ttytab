@@ -394,7 +394,6 @@ async function openItemTab(url) {
   try {
     await browser.tabs.create(props);
   } catch {
-    // ignore
   }
 }
 
@@ -655,5 +654,15 @@ export function initReadLater() {
   window.addEventListener('focus', () => {
     if (document.hasFocus() && !getState().drawerOpen) refreshReadLater();
   });
+  // Opened from the toolbar shortcut ("open saved library"): land with the
+  // drawer already open and drop the marker from the URL.
+  if (typeof location !== 'undefined' && location.hash === '#saved') {
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch {
+      // history is best effort
+    }
+    toggleDrawer(true);
+  }
   refreshReadLater();
 }

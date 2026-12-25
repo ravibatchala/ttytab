@@ -10,9 +10,8 @@ const state = {
   paletteFoot: '',
   config: null,
   firefoxTheme: null,
-  today: '',
-  todayEditing: false,
   counts: { tabs: 0, stale: 0, dupes: 0 },
+  reclaimedTabs: 0,
   continueSlots: [],
   parkFlow: null,
   leaderOpen: false,
@@ -28,7 +27,8 @@ const state = {
   openLinkIds: [],
   firstRunHint: true,
   hintOpens: 1,
-  hintDismissed: false
+  hintDismissed: false,
+  leaderUsed: false
 };
 
 const subscribers = new Set();

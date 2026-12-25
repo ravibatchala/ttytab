@@ -7,9 +7,10 @@
 import { rank } from './fuzzy.js';
 import { isSearchResultUrl } from './parse.js';
 
-// Strip hash, tracking params and trailing slashes so copies collapse.
-export function normalizeUrl(input) {
-  if (typeof input !== 'string' || !input.trim()) return null;
+const URL_CACHE_MAX = 5000;
+const normalizedUrlCache = new Map();
+
+function computeNormalizedUrl(input) {
   let u;
   try {
     u = new URL(input);
@@ -28,6 +29,16 @@ export function normalizeUrl(input) {
   const path = u.pathname.replace(/\/+$/, '');
   const query = u.searchParams.toString();
   return `${u.protocol}//${u.host}${path}${query ? `?${query}` : ''}`;
+}
+
+// Strip hash, tracking params and trailing slashes so copies collapse.
+export function normalizeUrl(input) {
+  if (typeof input !== 'string' || !input.trim()) return null;
+  if (normalizedUrlCache.has(input)) return normalizedUrlCache.get(input);
+  const result = computeNormalizedUrl(input);
+  if (normalizedUrlCache.size >= URL_CACHE_MAX) normalizedUrlCache.clear();
+  normalizedUrlCache.set(input, result);
+  return result;
 }
 
 export function isOwnNewTab(tab, currentId = null) {

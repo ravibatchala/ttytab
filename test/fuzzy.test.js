@@ -51,3 +51,19 @@ test('rank sorts by score and keeps original order on ties', () => {
   assert.equal(ranked[0].item.title, 'github');
   assert.ok(ranked[0].score >= ranked[1].score);
 });
+
+test('repeated queries over the same corpus keep identical cache-backed outputs', () => {
+  const items = Array.from({ length: 40 }, (_, i) => ({
+    title: `Project ${i} — Notes`,
+    url: `https://example.com/path/${i}?q=${i}`
+  }));
+  const first = rank('proj', items);
+  for (let pass = 0; pass < 3; pass += 1) {
+    const again = rank('proj', items);
+    assert.deepEqual(again, first);
+  }
+  assert.deepEqual(fuzzyMatch('proj', 'Project — Notes'), { score: 36, positions: [0, 1, 2, 3] });
+  // Cached lookups stay identical for mixed case and non-ASCII text.
+  assert.deepEqual(fuzzyMatch('É', 'école'), fuzzyMatch('É', 'école'));
+  assert.equal(fuzzyMatch('zzz', 'Project Notes'), null);
+});

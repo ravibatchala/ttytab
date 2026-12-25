@@ -96,7 +96,7 @@ test('custom theme merges valid tokens over its base and ignores junk', () => {
   assert.equal('c-blue' in resolved.tokens, false);
   assert.equal(resolveTheme('custom', {}).mode, 'dark');
   assert.equal(resolveTheme('custom', {}).tokens.bg, THEMES['default-dark'].tokens.bg);
-  assert.equal(CUSTOM_KEYS.length, 8);
+  assert.equal(CUSTOM_KEYS.length, 9);
 });
 
 test('custom theme validation ignores removed container tokens and rejects other unknown keys', () => {

@@ -272,6 +272,25 @@ async function saveSweptRecord(record) {
   await setStored({ swept: next });
 }
 
+// Local lifetime counter of tabs reclaimed by cleanup or duplicate closing.
+// Shown in config; never sent anywhere.
+export async function addReclaimedTabs(count) {
+  const n = Number.isFinite(count) ? Math.floor(count) : 0;
+  if (n <= 0) return;
+  try {
+    const stored = await getStored('reclaimedStats');
+    const prev =
+      stored.reclaimedStats && Number.isFinite(stored.reclaimedStats.tabs)
+        ? Math.max(0, Math.floor(stored.reclaimedStats.tabs))
+        : 0;
+    const next = { tabs: prev + n, updatedAt: Date.now() };
+    await setStored({ reclaimedStats: next });
+    setState({ reclaimedTabs: next.tabs });
+  } catch {
+    // The stat is best effort and never blocks cleanup.
+  }
+}
+
 export async function sweepStale() {
   const cfg = getState().config || {};
   const { ctx, tabs } = await queryContextTabs();
@@ -310,6 +329,7 @@ export async function sweepStale() {
   } catch {
     // Some tabs may already be gone.
   }
+  await addReclaimedTabs(stale.length);
 
   armUndo({
     label: `Cleaned up ${stale.length} ${stale.length === 1 ? 'tab' : 'tabs'}. Press u to undo.`,
@@ -352,6 +372,7 @@ export async function closeDuplicates() {
   } catch {
     // Some tabs may already be gone.
   }
+  await addReclaimedTabs(toClose.length);
 
   armUndo({
     label: `Closed ${toClose.length} ${toClose.length === 1 ? 'duplicate' : 'duplicates'}. Press u to undo.`,
@@ -478,8 +499,13 @@ export async function initTabDebt() {
     try {
       browser.tabs[evt].addListener(scheduleRefresh);
     } catch {
-      // ignore missing event
     }
+  }
+  try {
+    const stored = await getStored('reclaimedStats');
+    const tabs = stored.reclaimedStats && Number.isFinite(stored.reclaimedStats.tabs) ? Math.max(0, Math.floor(stored.reclaimedStats.tabs)) : 0;
+    if (tabs) setState({ reclaimedTabs: tabs });
+  } catch {
   }
   await refreshCounts();
 }

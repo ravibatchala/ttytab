@@ -3,7 +3,7 @@
 
 import { getState, setState } from './state.js';
 import { FOCUS, enterInsert, promptInput } from './focus.js';
-import { dismissHint, markWelcomeSeen } from './storage.js';
+import { dismissHint, markWelcomeSeen, markLeaderUsed } from './storage.js';
 import { slashCompletion } from './parse.js';
 
 export const RESERVED_KEYS = ['u', ',', '?', '/', '1', '2', '3'];
@@ -17,7 +17,7 @@ export function isAssignableHotkey(key) {
   return /^[a-z0-9]$/.test(k) && !isReservedKey(k);
 }
 
-const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Today', 'Saved', 'View', 'Quick links'];
+const GROUP_ORDER = ['Navigate', 'Continue', 'Tabs', 'Saved', 'View', 'Quick links'];
 
 const registry = [
   {
@@ -74,7 +74,10 @@ const paletteHooks = {
   open() {},
   clear() {},
   toggleMute() {},
-  complete() {}
+  complete() {},
+  recall() {
+    return false;
+  }
 };
 
 export function setPaletteHooks(hooks) {
@@ -148,6 +151,12 @@ function onPromptKey(event, input) {
     return;
   }
   if (key === 'ArrowDown' || key === 'ArrowUp') {
+    if (key === 'ArrowUp' && !getState().query && !getState().paletteOpen) {
+      if (paletteHooks.recall()) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (getState().paletteOpen) {
       event.preventDefault();
       paletteHooks.move(key === 'ArrowDown' ? 1 : -1);
@@ -271,7 +280,8 @@ function onKeyDown(event) {
   if ((event.key === ' ' || event.code === 'Space') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
     if (state.drawerOpen || isInteractiveTarget(target)) return;
     event.preventDefault();
-    setState({ leaderOpen: true });
+    setState({ leaderOpen: true, leaderUsed: true });
+    markLeaderUsed();
     return;
   }
 
@@ -390,7 +400,7 @@ function renderKeysOverlay() {
     rows.push(overlayRow('\u25cf', 'a matching tab is already open', 'enter jumps to it'));
     rows.push(overlayRow('shift', 'open a fresh page instead of jumping', 'quick links'));
     rows.push(overlayRow('alt', 'open a quick link in a background tab', 'quick links or alt-click'));
-    rows.push(overlayRow('space', 'page actions never open a link', 'c clean up · p park · s saved · t today'));
+    rows.push(overlayRow('space', 'page actions never open a link', 'c clean up · p park · s saved'));
     groups.set('Quick links', rows);
   }
 

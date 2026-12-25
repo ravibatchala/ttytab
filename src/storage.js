@@ -29,8 +29,9 @@ export function clearCache() {
     localStorage.removeItem(CACHE_KEY);
     localStorage.removeItem(HINT_KEY);
     localStorage.removeItem(HINT_STATE_KEY);
+    localStorage.removeItem(LEADER_KEY);
+    localStorage.removeItem(CMDRECENTS_KEY);
   } catch {
-    // ignore
   }
 }
 
@@ -46,12 +47,31 @@ export function dismissHint() {
   try {
     localStorage.setItem(HINT_KEY, '1');
   } catch {
-    // ignore
   }
 }
 
 const WELCOME_KEY = 'ttytab.welcome.v1';
 const PARK_TIP_KEY = 'ttytab.tip.park.v1';
+const LEADER_KEY = 'ttytab.leader.v1';
+
+// The footer legend ("press Space, then the letter") retires once the leader
+// menu has been used at least once on this profile.
+export function readLeaderUsed() {
+  try {
+    return localStorage.getItem(LEADER_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markLeaderUsed() {
+  try {
+    localStorage.setItem(LEADER_KEY, '1');
+  } catch {
+  }
+}
+
+export const CMDRECENTS_KEY = 'ttytab.cmdrecents.v1';
 
 export function readWelcomeSeen() {
   try {
@@ -65,7 +85,6 @@ export function markWelcomeSeen() {
   try {
     localStorage.setItem(WELCOME_KEY, '1');
   } catch {
-    // ignore
   }
   void setStored({ welcomeSeen: true });
 }
@@ -82,7 +101,6 @@ export function markParkTipDismissed() {
   try {
     localStorage.setItem(PARK_TIP_KEY, '1');
   } catch {
-    // ignore
   }
   void setStored({ parkTipDismissed: true });
 }
@@ -104,7 +122,6 @@ function writeHintState(state) {
   try {
     localStorage.setItem(HINT_STATE_KEY, JSON.stringify(state));
   } catch {
-    // ignore
   }
 }
 
@@ -140,7 +157,6 @@ export function hintRowVisible(showHints, opens = 0, dismissed = false) {
 // bangs and sync stay shared (only DATA_STORAGE_KEYS are namespaced).
 export const PRIVATE_DATA_PREFIX = 'priv:';
 export const DATA_STORAGE_KEYS = [
-  'today',
   'swept',
   'namedSessions',
   'savedPages',

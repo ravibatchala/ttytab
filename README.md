@@ -7,20 +7,21 @@ ttytab is a keyboard-first Firefox extension for the new tab page. It keeps tabs
 ## Features
 
 - **Continue** — recent closed windows and cleaned-up tabs, with URL filtering and undo.
-- **Page actions** — press `Space`, then `c` clean up, `p` park, `s` saved or `t` today.
+- **Page actions** — press `Space`, then `c` clean up, `p` park or `s` saved.
 - **Parking** — preview which tabs will close, park them as a named or unnamed session, or add them to an existing session.
 - **Saved library** — sessions, cleaned-up tabs, saved pages, snoozed pages and an archive, with saved-data backup/import.
-- **Today note** — a right-aligned daily note above the footer. Click it or press `Space t`; Enter saves, Esc cancels.
-- **Quick links** — editable link tiles with boxed hotkey chips and per-link jump/new-tab behaviour.
-- **Commands** — `/tabs`, `/hist`, `/bm`, `/audio`, `/copy`, `/park`, `/save`, `/link`, `/read`, `/cleanup`, `/dupe` and more, plus the `tt` address-bar keyword.
+- **Undo stack** — `u` steps back through the last several cleanups, parks and drops while their toast is fresh.
+- **Quick links** — editable link tiles with a boxed accent hotkey chip and per-link jump/new-tab behaviour.
+- **Commands** — `/help`, `/tabs`, `/hist`, `/bm`, `/audio`, `/copy`, `/park`, `/save`, `/link`, `/read`, `/cleanup`, `/dupe` and more; recently used commands float to the top, and `↑` on an empty prompt recalls the last query. The `tt` address-bar keyword works too.
+- **Toolbar and shortcuts** — click the toolbar button to open ttytab; `Alt+Shift+T` opens a new ttytab page and `Alt+Shift+S` opens it with the saved library (rebindable in Firefox's extension shortcut settings).
 - **Local-only** — no accounts, analytics, telemetry or host permissions. Page data uses `browser.storage.local`; private windows stay isolated.
 
 ## Keyboard
 
 | Keys | Action |
 | --- | --- |
-| `Space` then `c` / `p` / `s` / `t` | Clean up / park / saved / today |
-| `u` | Undo the last destructive action |
+| `Space` then `c` / `p` / `s` | Clean up / park / saved |
+| `u` | Undo the last destructive action; press again to step back |
 | `1` `2` `3` | Restore Continue slot 1, 2 or 3 |
 | `/` | Search tabs, bookmarks, history and commands |
 | `,` | Config |

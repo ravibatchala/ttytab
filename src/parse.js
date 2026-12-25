@@ -161,7 +161,10 @@ export function bangRow(bang, term) {
 
 // Search-result pages are noise in default history matches. Scoped /hist
 // still shows everything.
-export function isSearchResultUrl(url) {
+const SEARCH_URL_CACHE_MAX = 2000;
+const searchUrlCache = new Map();
+
+function computeSearchResultUrl(url) {
   let u;
   try {
     u = new URL(url);
@@ -178,6 +181,15 @@ export function isSearchResultUrl(url) {
   if (host === 'youtube.com' && p === '/results') return true;
   if (host === 'search.brave.com' && p === '/search') return true;
   return false;
+}
+
+export function isSearchResultUrl(url) {
+  if (typeof url !== 'string') return false;
+  if (searchUrlCache.has(url)) return searchUrlCache.get(url);
+  const result = computeSearchResultUrl(url);
+  if (searchUrlCache.size >= SEARCH_URL_CACHE_MAX) searchUrlCache.clear();
+  searchUrlCache.set(url, result);
+  return result;
 }
 
 // Split a slash command on the first space only. The command token is

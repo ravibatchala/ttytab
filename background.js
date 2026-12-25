@@ -46,7 +46,6 @@ browser.runtime.onInstalled.addListener(async ({ reason }) => {
       const stored = await browser.storage.local.get('config');
       if (!stored.config) await browser.storage.local.set({ config: DEFAULT_CONFIG });
     } catch {
-      // ignore
     }
   }
   if (reason === 'update' || reason === 'install') {
@@ -59,10 +58,39 @@ browser.runtime.onInstalled.addListener(async ({ reason }) => {
         }
       }
     } catch {
-      // Migration is best effort.
     }
   }
 });
+
+// --- toolbar button and extension shortcuts ------------------------------
+
+function openTtytabPage(hash = '') {
+  try {
+    return browser.tabs.create({ url: `${browser.runtime.getURL('ttytab/ttytab.html')}${hash}` });
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+try {
+  if (browser.action && browser.action.onClicked && typeof browser.action.onClicked.addListener === 'function') {
+    browser.action.onClicked.addListener(() => openTtytabPage());
+  }
+} catch {
+  // Toolbar action is optional in some builds.
+}
+
+try {
+  if (browser.commands && browser.commands.onCommand && typeof browser.commands.onCommand.addListener === 'function') {
+    browser.commands.onCommand.addListener((command) => {
+      if (command === 'open-ttytab') return openTtytabPage();
+      if (command === 'open-saved') return openTtytabPage('#saved');
+      return undefined;
+    });
+  }
+} catch {
+  // Manifest commands are optional.
+}
 
 // --- address-bar command line (tt keyword) -------------------------------
 
@@ -165,7 +193,6 @@ async function resolveOpenTarget(token) {
       if (targets && token != null && Object.prototype.hasOwnProperty.call(targets, token)) return targets[token];
     }
   } catch {
-    // Ignore a missing session area.
   }
   return '';
 }
@@ -375,7 +402,6 @@ function resetDefaultSuggestion() {
   try {
     browser.omnibox.setDefaultSuggestion({ description: escapeOmniboxText(OMNIBOX_HINT) });
   } catch {
-    // ignore
   }
 }
 

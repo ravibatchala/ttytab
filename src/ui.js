@@ -25,10 +25,10 @@ import {
   restoreSwept
 } from './sessions.js';
 import { undoLast } from './undo.js';
-import { sweepStale, debtFooterParts } from './tabdebt.js';
+import { sweepStale, closeDuplicates, debtFooterParts } from './tabdebt.js';
 import { openLink, requestAddLink, quickLinkParts } from './links.js';
 import { registerKey, openKeysOverlay, runLeaderAction, dismissWelcome } from './keys.js';
-import { getStored, setStored, writeCache, hintRowVisible, markParkTipDismissed } from './storage.js';
+import { writeCache, hintRowVisible, markParkTipDismissed } from './storage.js';
 import {
   savedSummary,
   toggleDrawer,
@@ -58,19 +58,19 @@ const els = {};
 let lastContinueSig = '';
 
 const PILLS = {
-  urlbar: 'ADDRESS BAR \u00b7 esc',
+  urlbar: 'ADDRESS BAR \u00b7 click page',
   normal: 'SHORTCUTS',
   insert: 'TYPING'
 };
 
 const PILL_TITLES = {
-  urlbar: 'Focus is in the address bar. Press Esc to use ttytab shortcuts.',
+  urlbar: 'Firefox keeps focus in the address bar on a new tab. Click the page or press Tab until shortcuts are active.',
   normal: 'Shortcuts are active. Press / to search.',
   insert: 'Typing in the prompt.'
 };
 
 const PLACEHOLDERS = {
-  urlbar: 'address bar focused \u00b7 press Esc for shortcuts',
+  urlbar: 'click the page or press Tab, then / to search',
   normal: 'Search, or press a link key',
   insert: 'search tabs, bookmarks and history, or type /'
 };
@@ -80,16 +80,21 @@ const prefersDark = () =>
 
 // Paint a resolved palette as inline custom properties. Setting them on the
 // root before first paint is what keeps theme switches and reloads flash-free.
+let lastAppliedTokensSig = '';
+
 export function applyTokens(resolved) {
   const root = document.documentElement;
   if (!resolved || !resolved.tokens) return;
+  const mode = resolved.mode === 'light' ? 'light' : 'dark';
+  const sig = `${mode}|${TOKEN_KEYS.map((k) => resolved.tokens[k]).join('|')}`;
+  if (sig === lastAppliedTokensSig) return;
+  lastAppliedTokensSig = sig;
   for (const key of TOKEN_KEYS) {
     const value = resolved.tokens[key];
     if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) {
       root.style.setProperty(`--${key}`, value);
     }
   }
-  const mode = resolved.mode === 'light' ? 'light' : 'dark';
   root.dataset.theme = mode;
   root.style.colorScheme = mode;
 }
@@ -154,7 +159,16 @@ function syncFirefoxTheme(state) {
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
-export function formatDate(now) {
+export function formatDate(now, dateFormat = 'terminal') {
+  if (dateFormat === 'locale') {
+    try {
+      return new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+        .format(now)
+        .toLowerCase();
+    } catch {
+      // fall through to the terminal format
+    }
+  }
   return `${WEEKDAYS[now.getDay()]} ${MONTHS[now.getMonth()]} ${now.getDate()}`;
 }
 
@@ -168,10 +182,11 @@ export function formatClock(now, clock12h) {
 }
 
 let clockMode12 = false;
+let clockDateFormat = 'terminal';
 
 function paintClock() {
   const now = new Date();
-  if (els.date) els.date.textContent = formatDate(now);
+  if (els.date) els.date.textContent = formatDate(now, clockDateFormat);
   if (els.clock) els.clock.textContent = formatClock(now, clockMode12);
 }
 
@@ -200,7 +215,6 @@ function cacheElements() {
   els.continueNote = document.getElementById('continue-note');
   els.continueSection = document.querySelector('.continue');
   els.linksSection = document.querySelector('.links');
-  els.todayNote = document.getElementById('today-note');
   els.footStatus = document.getElementById('foot-status');
   els.footPageActions = document.getElementById('foot-page-actions');
   els.footSystemActions = document.getElementById('foot-system-actions');
@@ -323,10 +337,24 @@ function appendHighlighted(parent, text, positions) {
   flush();
 }
 
+let lastPaletteSig = '';
+
 function renderPalette(state) {
   const open = Boolean(state.paletteOpen);
   if (els.palette) els.palette.hidden = !open;
   if (!els.palette || !els.rows) return;
+
+  const sig = open
+    ? JSON.stringify([
+        true,
+        state.rowsLabel || '',
+        state.selected,
+        state.query || '',
+        state.rows.map((r) => [r.tag, r.title, r.note || '', r.positions || [], r.dot ? r.dot.color : ''])
+      ])
+    : 'closed';
+  if (sig === lastPaletteSig) return;
+  lastPaletteSig = sig;
 
   if (!open) {
     els.rows.replaceChildren();
@@ -428,6 +456,18 @@ function renderLinks(state) {
   lastLinksSig = sig;
 
   const frag = document.createDocumentFragment();
+  if (!links.length) {
+    const empty = make('div', 'ql-empty');
+    empty.append(make('p', 'empty-line', 'no quick links yet'));
+    const add = make('button', 'empty-action', 'add a link');
+    add.type = 'button';
+    add.setAttribute('aria-label', 'Add a quick link');
+    add.addEventListener('click', () => requestAddLink());
+    empty.append(add);
+    frag.append(empty);
+    els.links.replaceChildren(frag);
+    return;
+  }
   for (const link of links) {
     const btn = make('button', 'ql');
     btn.type = 'button';
@@ -460,118 +500,6 @@ function renderLinks(state) {
   els.links.replaceChildren(frag);
 }
 
-// --- today note -----------------------------------------------------------
-
-let lastTodaySig = '';
-
-export function startTodayEdit() {
-  if (getState().todayEditing) return;
-  setState({ todayEditing: true });
-}
-
-async function saveToday(value) {
-  const today = String(value ?? '').slice(0, 80).trim();
-  setState({ today, todayEditing: false });
-  await setStored({ today });
-  writeCache({ today });
-}
-
-function cancelTodayEdit() {
-  setState({ todayEditing: false });
-}
-
-function resizeTodayInput(input) {
-  input.style.height = 'auto';
-  input.style.height = `${input.scrollHeight + 2}px`;
-}
-
-function buildTodayInput(state) {
-  const input = document.createElement('textarea');
-  input.className = 'today-input';
-  input.rows = 1;
-  input.maxLength = 80;
-  input.value = state.today || '';
-  input.placeholder = 'today';
-  input.setAttribute('aria-label', 'Edit today');
-  let done = false;
-  input.addEventListener('input', () => resizeTodayInput(input));
-  input.addEventListener('keydown', (event) => {
-    if (event.isComposing) return;
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      done = true;
-      saveToday(input.value);
-      input.blur();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      done = true;
-      cancelTodayEdit();
-    }
-  });
-  input.addEventListener('blur', () => {
-    if (!done) {
-      done = true;
-      saveToday(input.value);
-    }
-  });
-  return input;
-}
-
-export async function initToday() {
-  registerKey({
-    id: 'today',
-    key: 't',
-    display: 'space t',
-    label: 'Edit today',
-    group: 'Today',
-    mode: 'leader',
-    run: () => startTodayEdit()
-  });
-  const stored = await getStored('today');
-  if (typeof stored.today === 'string' && stored.today !== getState().today) {
-    const today = stored.today.slice(0, 80);
-    setState({ today });
-    writeCache({ today });
-  }
-}
-
-function renderToday(state) {
-  const host = els.todayNote;
-  if (!host) return;
-  const sig = JSON.stringify([state.today || '', Boolean(state.todayEditing)]);
-  if (sig === lastTodaySig) return;
-  lastTodaySig = sig;
-
-  if (state.todayEditing) {
-    const editor = make('div', 'today-editor');
-    const input = buildTodayInput(state);
-    const k = keycap('t');
-    k.classList.add('today-key');
-    k.setAttribute('aria-hidden', 'true');
-    editor.append(input, k);
-    host.replaceChildren(editor);
-    resizeTodayInput(input);
-    input.focus();
-    input.select();
-    return;
-  }
-
-  const value = String(state.today || '');
-  const btn = make('button', `today-note-btn${value ? '' : ' is-empty'}`);
-  btn.type = 'button';
-  btn.title = value ? `Edit today: ${value}` : 'Set today';
-  btn.setAttribute('aria-label', value ? `Edit today: ${value}` : 'Set today, press Space then T');
-  if (value) btn.append(make('span', 'today-value', value));
-  else btn.append(make('span', 'today-placeholder', 'today'));
-  const k = keycap('t');
-  k.classList.add('today-key');
-  k.setAttribute('aria-hidden', 'true');
-  btn.append(k);
-  btn.addEventListener('click', () => startTodayEdit());
-  host.replaceChildren(btn);
-}
-
 let lastFootSig = '';
 
 function footButton({ label, key, ariaLabel, title, className = '', due = '', onClick }) {
@@ -596,7 +524,8 @@ function renderFooter(state) {
   const savedCount = savedInfo.count;
   const due = savedInfo.due;
   const hasContinue = (state.continueSlots || []).length > 0;
-  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, savedCount, due, hasContinue]);
+  const showLegend = !state.leaderUsed;
+  const sig = JSON.stringify([c.tabs, c.stale, c.dupes, savedCount, due, hasContinue, showLegend]);
   if (sig === lastFootSig) return;
   lastFootSig = sig;
 
@@ -611,10 +540,24 @@ function renderFooter(state) {
     )
   );
   for (const part of debtFooterParts(c)) {
-    const cls = part.key === 'stale' ? 'stat-stale' : 'stat-dupes';
-    stats.append(make('span', cls, `${part.value} ${part.label}`));
+    const stale = part.key === 'stale';
+    const cls = stale ? 'stat-stale' : 'stat-dupes';
+    // The counts double as the fix: old tabs run clean up, duplicates close
+    // the extra copies. Both actions are recoverable with u.
+    const fix = make('button', `stat-fix ${cls}`, `${part.value} ${part.label}`);
+    fix.type = 'button';
+    fix.title = stale
+      ? 'Clean up old tabs now (same as Space then c)'
+      : 'Close duplicate tabs now (same as /dupe)';
+    fix.setAttribute('aria-label', stale ? `${part.value} ${part.label}, clean up now` : `${part.value} ${part.label}, close duplicates now`);
+    fix.addEventListener('click', () => {
+      if (stale) sweepStale();
+      else closeDuplicates();
+    });
+    stats.append(fix);
   }
-  status.append(stats, make('span', 'foot-legend', 'press Space, then the letter'));
+  status.append(stats);
+  if (showLegend) status.append(make('span', 'foot-legend', 'press Space, then the letter'));
   els.footStatus.replaceChildren(status);
 
   // Page actions. Park belongs to the footer only while Continue has rows;
@@ -1121,6 +1064,7 @@ function renderDrawer(state) {
         }
         body.append(group);
       }
+
     }
   }
 
@@ -1316,7 +1260,6 @@ function renderParkFlow(state) {
     try {
       dialog.showModal();
     } catch {
-      // ignore if another dialog is already modal
     }
   }
 
@@ -1341,7 +1284,6 @@ function renderParkFlow(state) {
       try {
         target.setSelectionRange(start, end);
       } catch {
-        // ignore
       }
     }
   }
@@ -1439,13 +1381,15 @@ function render(state) {
   renderWelcome(state);
   syncFirefoxTheme(state);
   const want12 = Boolean(state.config?.clock12h);
-  if (want12 !== clockMode12) {
+  const wantDateFormat = state.config?.dateFormat === 'locale' ? 'locale' : 'terminal';
+  if (want12 !== clockMode12 || wantDateFormat !== clockDateFormat) {
     clockMode12 = want12;
+    clockDateFormat = wantDateFormat;
     paintClock();
   }
   document.body.className = `state-${state.focus}${state.paletteOpen ? ' palette-open' : ''}${state.leaderOpen ? ' leader-open' : ''}`;
   const behindPalette = Boolean(state.paletteOpen);
-  for (const el of [els.hints, els.continueSection, els.linksSection, els.todayNote]) {
+  for (const el of [els.hints, els.continueSection, els.linksSection]) {
     if (el) el.inert = behindPalette;
   }
   if (els.pill) {
@@ -1456,11 +1400,13 @@ function render(state) {
     els.prompt.placeholder = PLACEHOLDERS[state.focus] || PLACEHOLDERS.normal;
     els.prompt.setAttribute('aria-expanded', state.paletteOpen ? 'true' : 'false');
   }
-  if (els.promptKeycap) els.promptKeycap.textContent = state.focus === 'insert' ? '\u23ce' : '/';
+  if (els.promptKeycap) {
+    els.promptKeycap.textContent =
+      state.focus === 'insert' ? '\u23ce' : state.focus === 'urlbar' ? 'click' : '/';
+  }
   renderPalette(state);
   renderContinue(state);
   renderLinks(state);
-  renderToday(state);
   renderFooter(state);
   renderDrawer(state);
   renderParkTip(state);
@@ -1545,8 +1491,7 @@ function wireParkDialog() {
 const LEADER_ITEMS = [
   { key: 'c', label: 'clean up' },
   { key: 'p', label: 'park' },
-  { key: 's', label: 'saved' },
-  { key: 't', label: 'today' }
+  { key: 's', label: 'saved' }
 ];
 
 function renderLeader(state) {
